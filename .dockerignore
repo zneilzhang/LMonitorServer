@@ -1,0 +1,19 @@
+# 只把 Dockerfile 需要的内容送进构建上下文，避免 dist/、数据目录等拖慢构建
+.DS_Store
+**/.DS_Store
+**/__pycache__
+**/*.pyc
+
+# 不需要进入镜像 / 上下文的目录
+dist/
+docs/
+deploy/
+lmonitorserver/
+.env
+
+# 仓库里其余非镜像内容（精确 COPY 只取 app / probes / packaging/tools / wheels / docker/entrypoint.sh）
+packaging/install.sh
+packaging/README.md
+packaging/VERSION
+packaging/tools/__pycache__
+probes/**/__pycache__

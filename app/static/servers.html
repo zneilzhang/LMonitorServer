@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LMonitorServer - 服务器管理</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background: radial-gradient(1000px 520px at 20% 0%, #1e3a5f 0%, #0b1220 55%, #070b12 100%);
+         color:#e6edf7; font-size:13px;
+         font-family:-apple-system,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif; }
+  html { background:#070b12; }
+  .bar { display:flex; align-items:center; gap:8px; padding:12px 20px;
+         background:rgba(255,255,255,.05); border-bottom:1px solid rgba(255,255,255,.1); }
+  .bar b { font-size:16px; letter-spacing:.5px; }
+  .bar .crumb { color:#5d7292; }
+  .bar .page { color:#9db4d3; font-size:13px; }
+  .bar .sp { flex:1; }
+  .bar a { color:#9db4d3; font-size:13px; text-decoration:none; border:1px solid rgba(255,255,255,.15);
+           border-radius:8px; padding:5px 12px; }
+  .bar a:hover { color:#e6edf7; border-color:rgba(255,255,255,.3); }
+
+  .wrap { max-width:1200px; margin:18px auto 40px; padding:0 20px; }
+  .toolbar { display:flex; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap; }
+  .toolbar .sp { flex:1; }
+  input, select, textarea {
+    background:rgba(0,0,0,.28); color:#e6edf7; font-size:13px;
+    border:1px solid rgba(255,255,255,.16); border-radius:8px; padding:7px 10px;
+    outline:none; font-family:inherit;
+  }
+  input:focus, select:focus, textarea:focus { border-color:#4f9cf9; box-shadow:0 0 0 3px rgba(79,156,249,.16); }
+  select option { background:#0f1a2b; }
+  #q { width:240px; }
+  button { font-family:inherit; font-size:13px; cursor:pointer; border-radius:8px; padding:7px 14px;
+           border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.05); color:#c4d3e7; }
+  button:hover:not(:disabled) { color:#e6edf7; border-color:rgba(255,255,255,.32); }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:linear-gradient(180deg,#4f9cf9,#2f7ee0); border-color:transparent; color:#fff; font-weight:600; }
+  button.danger { background:linear-gradient(180deg,#f06565,#d33d3d); border-color:transparent; color:#fff; font-weight:600; }
+  button.mini { padding:3px 9px; font-size:12px; border-radius:6px; }
+  button.mini.warn:hover { color:#ffd27d; border-color:rgba(255,210,125,.5); }
+  button.mini.bad:hover { color:#ff8f8f; border-color:rgba(255,143,143,.5); }
+
+  .tablebox { background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.1);
+              border-radius:12px; overflow:hidden; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid rgba(255,255,255,.07);
+           vertical-align:middle; }
+  th { font-weight:500; color:#8fa6c4; font-size:12px; background:rgba(255,255,255,.03); white-space:nowrap; }
+  tbody tr:hover { background:rgba(79,156,249,.07); }
+  tbody tr:last-child td { border-bottom:none; }
+  td.name { color:#e6edf7; max-width:170px; }
+  td.ip { color:#c4d3e7; font-family:"SFMono-Regular",Menlo,Consolas,monospace; font-size:12.5px; white-space:nowrap; }
+  td.desc { max-width:280px; color:#8fa6c4; }
+  td.desc .txt { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  td.desc .none, td.last .none { color:#5d7292; }
+  td.last { white-space:nowrap; color:#9db4d3; }
+  td.fp { color:#7f93b0; font-family:"SFMono-Regular",Menlo,Consolas,monospace; font-size:12px; white-space:nowrap; }
+  th.ops, td.ops { text-align:right; white-space:nowrap; }
+  td.ops button { margin-left:6px; }
+
+  .badge { display:inline-block; padding:2px 8px; border-radius:20px; font-size:11.5px; white-space:nowrap;
+           border:1px solid transparent; }
+  .badge.online { color:#4be08b; background:rgba(61,220,132,.12); border-color:rgba(61,220,132,.35); }
+  .badge.offline { color:#ff8f8f; background:rgba(255,123,123,.1); border-color:rgba(255,123,123,.3); }
+  .badge.no_key { color:#ffd27d; background:rgba(255,210,125,.1); border-color:rgba(255,210,125,.3); }
+  .badge.not_instrumented { color:#9fb0c9; background:rgba(159,176,201,.1); border-color:rgba(159,176,201,.28); }
+  .typ { color:#9db4d3; font-size:12.5px; white-space:nowrap; }
+  .role-tag { display:inline-block; font-size:10px; line-height:16px; padding:0 5px; border-radius:4px;
+              margin-left:4px; border:1px solid transparent; vertical-align:middle; white-space:nowrap; }
+  .role-tag.db { color:#f5c451; background:rgba(245,196,81,.12); border-color:rgba(245,196,81,.35); }
+  .role-tag.nginx { color:#7fb6ff; background:rgba(79,156,249,.12); border-color:rgba(79,156,249,.35); }
+  .role-tag.web { color:#4be08b; background:rgba(61,220,132,.12); border-color:rgba(61,220,132,.35); }
+  .role-tag.other { color:#9fb0c9; background:rgba(159,176,201,.12); border-color:rgba(159,176,201,.35); }
+  .roles { display:flex; flex-wrap:wrap; gap:10px 14px; padding:2px 0 2px; }
+  .roles label { display:inline-flex; align-items:center; gap:5px; margin:0; color:#c4d3e7; font-size:12.5px;
+                 cursor:pointer; font-weight:400; }
+  .roles input { width:auto; margin:0; }
+
+  .empty { padding:34px 0; text-align:center; color:#6f86a4; }
+  .pager { display:flex; align-items:center; gap:10px; margin-top:14px; color:#8fa6c4; font-size:12.5px; }
+  .pager .sp { flex:1; }
+  #pageInfo b { color:#e6edf7; font-weight:600; }
+
+  .mask { position:fixed; inset:0; background:rgba(4,8,16,.72); backdrop-filter:blur(2px);
+          display:flex; align-items:center; justify-content:center; padding:20px; z-index:20; }
+  .mask[hidden] { display:none; }
+  .modal { width:520px; max-width:100%; max-height:90vh; overflow:auto;
+           background:#0f1a2b; border:1px solid rgba(255,255,255,.14); border-radius:14px;
+           padding:22px 24px; box-shadow:0 24px 60px rgba(0,0,0,.55); }
+  .modal.small { width:400px; }
+  .modal h3 { margin:0 0 4px; font-size:16px; font-weight:600; }
+  .modal .hint { margin:0 0 16px; color:#8fa6c4; font-size:12px; line-height:1.7; }
+  .modal label { display:block; color:#8fa6c4; font-size:12px; margin:12px 0 6px; }
+  .modal input, .modal select, .modal textarea { width:100%; }
+  .modal textarea { resize:vertical; line-height:1.6; }
+  .count { text-align:right; color:#5d7292; font-size:11px; margin-top:4px; }
+  .acts { display:flex; justify-content:flex-end; gap:10px; margin-top:20px; }
+  .err { min-height:17px; margin-top:8px; color:#ff7b7b; font-size:12.5px; }
+  .okmsg { color:#4be08b; }
+  .mono, pre.cmd { font-family:"SFMono-Regular",Menlo,Consolas,monospace; }
+  input.mono { letter-spacing:.4px; }
+  pre.cmd { margin:0; padding:10px 12px; background:rgba(0,0,0,.4); border:1px solid rgba(255,255,255,.12);
+            border-radius:8px; color:#b9e2ff; font-size:12px; line-height:1.7; white-space:pre-wrap;
+            word-break:break-all; }
+  #toast { position:fixed; left:50%; bottom:34px; transform:translateX(-50%); z-index:40;
+           max-width:80vw; padding:9px 16px; border-radius:9px; font-size:12.5px;
+           background:#2a1620; color:#ffb4b4; border:1px solid rgba(255,123,123,.4);
+           box-shadow:0 12px 30px rgba(0,0,0,.5); }
+  #toast[hidden] { display:none; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <b>LMonitorServer</b><span class="crumb">/</span><span class="page">服务器管理</span>
+    <span class="sp"></span>
+    <a href="/overview" target="_blank" rel="noopener">状态总览</a>
+    <a href="/">返回看板</a>
+  </div>
+
+  <div class="wrap">
+    <div class="toolbar">
+      <input id="q" placeholder="搜索名称或 IP，回车查询">
+      <select id="ftype">
+        <option value="">全部类型</option>
+        <option value="openeuler">OpenEuler</option>
+        <option value="ubuntu">Ubuntu</option>
+        <option value="centos">CentOS</option>
+        <option value="macos">macOS</option>
+        <option value="windows">Windows</option>
+        <option value="android">Android</option>
+        <option value="harmonyos">鸿蒙</option>
+      </select>
+      <select id="fstatus">
+        <option value="">全部状态</option>
+        <option value="online">在线</option>
+        <option value="offline">离线</option>
+        <option value="not_instrumented">未接入探针</option>
+        <option value="no_key">密钥未配置</option>
+      </select>
+      <span class="sp"></span>
+      <button class="primary" id="btnAdd">新增服务器</button>
+    </div>
+
+    <div class="tablebox">
+      <table>
+        <thead>
+          <tr>
+            <th>名称</th><th>IP</th><th>类型</th><th>功能描述</th>
+            <th>探针状态</th><th>最后上报</th><th>密钥指纹</th><th class="ops">操作</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="empty" id="empty" hidden>暂无匹配的服务器</div>
+    </div>
+
+    <div class="pager">
+      <span id="pageInfo"></span>
+      <span class="sp"></span>
+      <button id="prev">上一页</button>
+      <button id="next">下一页</button>
+    </div>
+  </div>
+
+  <!-- 新增 / 编辑 -->
+  <div class="mask" id="formMask" hidden>
+    <div class="modal">
+      <h3 id="formTitle">新增服务器</h3>
+      <p class="hint" id="formHint">保存后将为该服务器生成一次性探针密钥。</p>
+      <label>名称 *</label>
+      <input id="fName" maxlength="50" placeholder="如 euler-pc">
+      <label>IP *</label>
+      <input id="fIp" class="mono" placeholder="如 192.0.2.10">
+      <label>类型 *</label>
+      <select id="fType">
+        <option value="openeuler">OpenEuler</option>
+        <option value="ubuntu">Ubuntu</option>
+        <option value="centos">CentOS</option>
+        <option value="macos">macOS</option>
+        <option value="windows">Windows（7/10/11、Server 2016+）</option>
+        <option value="android">Android（仅登记）</option>
+        <option value="harmonyos">鸿蒙（仅登记）</option>
+      </select>
+      <label>功能描述</label>
+      <label>角色标签（可多选，用于总览页数据库 / Nginx 服务器清单）</label>
+      <div class="roles">
+        <label><input type="checkbox" name="fRole" value="db"> 数据库</label>
+        <label><input type="checkbox" name="fRole" value="nginx"> Nginx</label>
+        <label><input type="checkbox" name="fRole" value="web"> Web</label>
+        <label><input type="checkbox" name="fRole" value="other"> 其他</label>
+      </div>
+      <textarea id="fDesc" rows="3" maxlength="500" placeholder="该服务器的用途说明，最多 500 字"></textarea>
+      <div class="count"><span id="descCount">0</span>/500</div>
+      <label>上报端口</label>
+      <input id="fPort" type="number" min="1" max="65535" step="1" value="443">
+      <div class="err" id="formErr"></div>
+      <div class="acts">
+        <button class="ghost" data-close>取消</button>
+        <button class="primary" id="btnSave">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 密钥展示（仅一次） -->
+  <div class="mask" id="keyMask" hidden>
+    <div class="modal">
+      <h3>密钥仅显示一次</h3>
+      <p class="hint">关闭本窗口后无法再次查看明文密钥；若已丢失，请使用"轮换密钥"生成新的密钥，旧密钥会立即失效。</p>
+      <label>探针密钥</label>
+      <input id="keyText" class="mono" readonly>
+      <label>安装命令</label>
+      <pre class="cmd" id="cmdText"></pre>
+      <div class="err" id="copyTip"></div>
+      <div class="acts">
+        <button class="ghost" id="btnCopy">复制命令</button>
+        <button class="primary" data-close>我已保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 删除确认 -->
+  <div class="mask" id="delMask" hidden>
+    <div class="modal small">
+      <h3>删除服务器</h3>
+      <p class="hint">确认删除 <b id="delName"></b> ？该服务器的历史指标数据将一并清除，操作不可恢复。</p>
+      <div class="err" id="delErr"></div>
+      <div class="acts">
+        <button class="ghost" data-close>取消</button>
+        <button class="danger" id="btnDel">确认删除</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" hidden></div>
+
+<script src="/assets/errorlog.js?v=0.0.9"></script>
+<script>
+(function () {
+  'use strict';
+
+  var state = { q: '', type: '', status: '', page: 1, page_size: 20 };
+  var total = 0;
+  var editingId = null;
+  var deletingId = null;
+  var busy = false;
+
+  var TYPE_LABELS = { openeuler: 'OpenEuler', ubuntu: 'Ubuntu', centos: 'CentOS', macos: 'macOS', windows: 'Windows', android: 'Android', harmonyos: '鸿蒙' };
+  var NO_PROBE_TYPES = ['harmonyos', 'android'];
+  var STATUS_LABELS = { online: '在线', offline: '离线', not_instrumented: '未接入探针', no_key: '密钥未配置' };
+
+  var $ = function (id) { return document.getElementById(id); };
+  var rows = $('rows'), empty = $('empty'), pageInfo = $('pageInfo');
+  var toastTimer = null;
+
+  function toast(msg) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 4000);
+  }
+
+  function api(path, opts) {
+    opts = opts || {};
+    opts.credentials = 'same-origin';
+    return fetch(path, opts).then(function (r) {
+      if (r.status === 401) {
+        location.replace('/login');
+        throw new Error('登录已失效');
+      }
+      return r.text().then(function (t) {
+        var data = {};
+        try { data = t ? JSON.parse(t) : {}; } catch (e) { data = {}; }
+        if (!r.ok) {
+          var msg = (data && typeof data.detail === 'string') ? data.detail : ('请求失败（HTTP ' + r.status + '）');
+          throw new Error(msg);
+        }
+        return data;
+      });
+    });
+  }
+
+  function relTime(ts) {
+    if (!ts) return '—';
+    var diff = Math.floor(Date.now() / 1000) - ts;
+    if (diff < 0) diff = 0;
+    if (diff < 60) return diff + ' 秒前';
+    if (diff < 3600) return Math.floor(diff / 60) + ' 分钟前';
+    if (diff < 86400) return Math.floor(diff / 3600) + ' 小时前';
+    return Math.floor(diff / 86400) + ' 天前';
+  }
+
+  function absTime(ts) {
+    if (!ts) return '从未上报';
+    var d = new Date(ts * 1000);
+    var p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
+           p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+
+  function cell(text, cls) {
+    var td = document.createElement('td');
+    if (cls) td.className = cls;
+    td.textContent = text;
+    return td;
+  }
+
+  function render(items) {
+    rows.innerHTML = '';
+    empty.textContent = '暂无匹配的服务器';
+    empty.hidden = items.length > 0;
+    items.forEach(function (it) {
+      var tr = document.createElement('tr');
+
+      var tdName = cell(it.name, 'name');
+      tdName.title = it.name;
+      (it.roles || []).forEach(function (r) {
+        var tag = document.createElement('span');
+        tag.className = 'role-tag ' + r;
+        tag.textContent = ROLE_LABELS[r] || r;
+        tdName.appendChild(tag);
+      });
+      tr.appendChild(tdName);
+      tr.appendChild(cell(it.ip, 'ip'));
+
+      var tdType = document.createElement('td');
+      var spanType = document.createElement('span');
+      spanType.className = 'typ';
+      spanType.textContent = TYPE_LABELS[it.type] || it.type;
+      tdType.appendChild(spanType);
+      tr.appendChild(tdType);
+
+      var tdDesc = document.createElement('td');
+      tdDesc.className = 'desc';
+      var descText = document.createElement('span');
+      if (it.description) {
+        descText.className = 'txt';
+        descText.textContent = it.description;
+        tdDesc.title = it.description;
+      } else {
+        descText.className = 'none';
+        descText.textContent = '—';
+      }
+      tdDesc.appendChild(descText);
+      tr.appendChild(tdDesc);
+
+      var tdStatus = document.createElement('td');
+      var badge = document.createElement('span');
+      badge.className = 'badge ' + it.status;
+      badge.textContent = STATUS_LABELS[it.status] || it.status;
+      tdStatus.appendChild(badge);
+      tr.appendChild(tdStatus);
+
+      var tdLast = document.createElement('td');
+      tdLast.className = 'last';
+      if (it.last_seen) {
+        tdLast.textContent = relTime(it.last_seen);
+        tdLast.title = absTime(it.last_seen);
+      } else {
+        var noLast = document.createElement('span');
+        noLast.className = 'none';
+        noLast.textContent = '—';
+        tdLast.appendChild(noLast);
+        tdLast.title = '从未上报';
+      }
+      tr.appendChild(tdLast);
+
+      tr.appendChild(cell(it.key_prefix ? it.key_prefix + '…' : '—', 'fp'));
+
+      var tdOps = document.createElement('td');
+      tdOps.className = 'ops';
+      var btnEdit = document.createElement('button');
+      btnEdit.className = 'mini';
+      btnEdit.textContent = '编辑';
+      btnEdit.addEventListener('click', function () { openForm(it); });
+      tdOps.appendChild(btnEdit);
+
+      if (NO_PROBE_TYPES.indexOf(it.type) < 0) {
+        var btnRotate = document.createElement('button');
+        btnRotate.className = 'mini warn';
+        btnRotate.textContent = '轮换密钥';
+        btnRotate.addEventListener('click', function () { rotateKey(it); });
+        tdOps.appendChild(btnRotate);
+      }
+
+      var btnDel = document.createElement('button');
+      btnDel.className = 'mini bad';
+      btnDel.textContent = '删除';
+      btnDel.addEventListener('click', function () { openDelete(it); });
+      tdOps.appendChild(btnDel);
+
+      tr.appendChild(tdOps);
+      rows.appendChild(tr);
+    });
+
+    var pages = Math.max(1, Math.ceil(total / state.page_size));
+    pageInfo.innerHTML = '第 <b>' + state.page + '</b> 页 / 共 ' + total + ' 条';
+    $('prev').disabled = state.page <= 1;
+    $('next').disabled = state.page >= pages;
+  }
+
+  function load() {
+    var p = new URLSearchParams();
+    if (state.q) p.set('q', state.q);
+    if (state.type) p.set('type', state.type);
+    if (state.status) p.set('status', state.status);
+    p.set('page', String(state.page));
+    p.set('page_size', String(state.page_size));
+
+    api('/api/servers?' + p.toString()).then(function (d) {
+      total = d.total || 0;
+      state.page = d.page || 1;
+      var items = d.items || [];
+      // 删除末页最后一条后自动回到上一页
+      if (!items.length && total > 0 && state.page > 1) {
+        state.page -= 1;
+        load();
+        return;
+      }
+      render(items);
+    }).catch(function (e) {
+      rows.innerHTML = '';
+      empty.hidden = false;
+      empty.textContent = '加载失败：' + e.message;
+      pageInfo.textContent = '';
+      $('prev').disabled = true;
+      $('next').disabled = true;
+    });
+  }
+
+  /* ---------- 表单弹窗 ---------- */
+  function showMask(mask) { mask.hidden = false; }
+  function hideMask(mask) { mask.hidden = true; }
+
+  function updateCount() { $('descCount').textContent = String($('fDesc').value.length); }
+
+  var ROLE_LABELS = { db: '数据库', nginx: 'Nginx', web: 'Web', other: '其他' };
+  function setRoles(roles) {
+    var picked = {};
+    (roles || []).forEach(function (r) { picked[r] = true; });
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="fRole"]'), function (el) {
+      el.checked = !!picked[el.value];
+    });
+  }
+  function getRoles() {
+    return Array.prototype.slice.call(document.querySelectorAll('input[name="fRole"]:checked'))
+      .map(function (el) { return el.value; });
+  }
+
+  function openForm(item) {
+    editingId = item ? item.id : null;
+    $('formTitle').textContent = item ? '编辑服务器' : '新增服务器';
+    $('formHint').textContent = item
+      ? '修改 IP 或类型后，请重新生成安装命令并在目标机重新部署探针。'
+      : '保存后将为该服务器生成一次性探针密钥与安装命令。';
+    $('fName').value = item ? item.name : '';
+    $('fIp').value = item ? item.ip : '';
+    $('fType').value = item ? item.type : 'openeuler';
+    setRoles(item ? item.roles : []);
+    $('fDesc').value = item ? (item.description || '') : '';
+    $('fPort').value = item ? item.probe_port : 443;
+    $('formErr').textContent = '';
+    updateCount();
+    showMask($('formMask'));
+    setTimeout(function () { $('fName').focus(); }, 30);
+  }
+
+  function save() {
+    if (busy) return;
+    var body = {
+      name: $('fName').value.trim(),
+      ip: $('fIp').value.trim(),
+      type: $('fType').value,
+      description: $('fDesc').value.trim(),
+      probe_port: parseInt($('fPort').value, 10),
+      roles: getRoles()
+    };
+    if (!body.name) { $('formErr').textContent = '请填写服务器名称'; return; }
+    if (!body.ip) { $('formErr').textContent = '请填写 IPv4 地址'; return; }
+    if (!body.probe_port || body.probe_port < 1 || body.probe_port > 65535) {
+      $('formErr').textContent = '上报端口需为 1-65535 的整数';
+      return;
+    }
+
+    var isEdit = editingId !== null;
+    busy = true;
+    $('btnSave').disabled = true;
+    api(isEdit ? '/api/servers/' + editingId : '/api/servers', {
+      method: isEdit ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (d) {
+      hideMask($('formMask'));
+      if (isEdit) {
+        toast('已保存');
+        load();
+      } else {
+        state.page = 1;
+        load();
+        if (d && d.key) {
+          showKey(d.key, d.install_cmd);
+        } else {
+          toast('鸿蒙服务器已登记（本期不接入探针，无密钥）');
+        }
+      }
+    }).catch(function (e) {
+      $('formErr').textContent = e.message;
+    }).then(function () {
+      busy = false;
+      $('btnSave').disabled = false;
+    });
+  }
+
+  /* ---------- 密钥弹窗 ---------- */
+  function showKey(key, cmd) {
+    $('keyText').value = key || '';
+    $('cmdText').textContent = cmd || '该类型暂不提供安装命令。';
+    $('copyTip').textContent = '';
+    $('copyTip').className = 'err';
+    hideMask($('formMask'));
+    showMask($('keyMask'));
+  }
+
+  function copyCmd() {
+    var text = $('cmdText').textContent;
+    var tip = $('copyTip');
+    function done(ok) {
+      tip.className = 'err' + (ok ? ' okmsg' : '');
+      tip.textContent = ok ? '安装命令已复制到剪贴板' : '复制失败，请手动选中命令复制';
+    }
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      done(ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  /* ---------- 轮换密钥 ---------- */
+  function rotateKey(item) {
+    if (busy) return;
+    busy = true;
+    api('/api/servers/' + item.id + '/rotate-key', { method: 'POST' }).then(function (d) {
+      showKey(d.key, d.install_cmd);
+      load();
+    }).catch(function (e) {
+      toast('轮换失败：' + e.message);
+    }).then(function () { busy = false; });
+  }
+
+  /* ---------- 删除 ---------- */
+  function openDelete(item) {
+    deletingId = item.id;
+    $('delName').textContent = item.name + '（' + item.ip + '）';
+    $('delErr').textContent = '';
+    showMask($('delMask'));
+  }
+
+  function doDelete() {
+    if (busy || deletingId === null) return;
+    busy = true;
+    $('btnDel').disabled = true;
+    api('/api/servers/' + deletingId, { method: 'DELETE' }).then(function () {
+      hideMask($('delMask'));
+      deletingId = null;
+      toast('服务器已删除');
+      load();
+    }).catch(function (e) {
+      $('delErr').textContent = e.message;
+    }).then(function () {
+      busy = false;
+      $('btnDel').disabled = false;
+    });
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  $('q').addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    state.q = this.value.trim();
+    state.page = 1;
+    load();
+  });
+  $('ftype').addEventListener('change', function () {
+    state.type = this.value;
+    state.page = 1;
+    load();
+  });
+  $('fstatus').addEventListener('change', function () {
+    state.status = this.value;
+    state.page = 1;
+    load();
+  });
+  $('btnAdd').addEventListener('click', function () { openForm(null); });
+  $('btnSave').addEventListener('click', save);
+  $('btnCopy').addEventListener('click', copyCmd);
+  $('btnDel').addEventListener('click', doDelete);
+  $('fDesc').addEventListener('input', updateCount);
+  $('fType').addEventListener('change', function () {
+    if (NO_PROBE_TYPES.indexOf(this.value) >= 0) {
+      $('formHint').textContent = (this.value === 'android' ? 'Android' : '鸿蒙') + '类型仅登记信息，暂不生成密钥、也不接入探针。';
+    } else {
+      $('formHint').textContent = editingId
+        ? '修改 IP 或类型后，请重新生成安装命令并在目标机重新部署探针。'
+        : '保存后将为该服务器生成一次性探针密钥与安装命令。';
+    }
+  });
+  $('prev').addEventListener('click', function () {
+    if (state.page > 1) { state.page -= 1; load(); }
+  });
+  $('next').addEventListener('click', function () {
+    var pages = Math.max(1, Math.ceil(total / state.page_size));
+    if (state.page < pages) { state.page += 1; load(); }
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll('[data-close]'), function (btn) {
+    btn.addEventListener('click', function () {
+      var mask = btn.closest('.mask');
+      if (mask) mask.hidden = true;
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.mask'), function (mask) {
+    mask.addEventListener('click', function (e) {
+      // 密钥弹窗不允许点遮罩关闭，避免误触丢失一次性密钥
+      if (e.target === mask && mask.id !== 'keyMask') mask.hidden = true;
+    });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    Array.prototype.forEach.call(document.querySelectorAll('.mask'), function (m) {
+      if (m.id !== 'keyMask') m.hidden = true;
+    });
+  });
+
+  load();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+# 运行时配置与数据（禁止提交）
+.env
+*.db
+*.db-wal
+*.db-shm
+secret.key
+lmonitorserver/
+
+# 构建产物与临时目录
+dist/
+.screenshots/
+.tmp/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# 系统与编辑器文件
+.DS_Store

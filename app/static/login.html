@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 - LMonitorServer</title>
+<link rel="stylesheet" href="/assets/app.css?v=20261212c">
+</head>
+<body>
+  <div class="card">
+    <h1>LMonitorServer</h1>
+    <div class="sub">多服务器监控系统</div>
+    <form id="loginForm" autocomplete="on">
+      <label for="username">账号</label>
+      <input id="username" name="username" autocomplete="username" required>
+      <label for="password">密码</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button id="submitBtn" type="submit">登录</button>
+      <div id="err"></div>
+    </form>
+    <div class="foot">仅限授权人员使用，登录行为将被记录</div>
+  </div>
+<script>
+(function () {
+  var form = document.getElementById('loginForm');
+  var err = document.getElementById('err');
+  var btn = document.getElementById('submitBtn');
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    err.textContent = '';
+    btn.disabled = true;
+    fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: document.getElementById('username').value.trim(),
+        password: document.getElementById('password').value
+      })
+    }).then(function (r) {
+      return r.json().then(function (d) { return { ok: r.ok, status: r.status, d: d }; });
+    }).then(function (res) {
+      if (res.ok) {
+        location.replace('/');
+      } else {
+        err.textContent = res.d.detail || '登录失败';
+        btn.disabled = false;
+      }
+    }).catch(function () {
+      err.textContent = '网络异常，请稍后重试';
+      btn.disabled = false;
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+# LMonitorServer 单容器编排（应用直连 TLS 443，HTTP 80 自动 301 到 HTTPS）
+#
+# 推荐通过 install.sh 生成 .env 并启动：
+#   sudo bash install.sh --ip <你的IP或域名>
+# 也可手工执行（需先准备 .env，参考 .env.example）：
+#   docker compose up -d
+#
+# 数据目录默认落在本文件同级的 ./lmonitorserver/{data,logs,backup,ssl}，
+# 升级镜像不会影响数据；备份/恢复直接操作宿主机目录即可。
+
+services:
+  lmonitorserver:
+    image: ${LMONITORSERVER_IMAGE:-lmonitorserver:0.0.9}
+    container_name: lmonitorserver
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${LMONITORSERVER_HTTPS_PORT:-443}:443"
+      - "${LMONITORSERVER_HTTP_PORT:-80}:80"
+    environment:
+      LMONITORSERVER_PUBLIC_BASE: ${LMONITORSERVER_PUBLIC_BASE:-https://localhost}
+      LMONITORSERVER_CERT_IP: ${LMONITORSERVER_CERT_IP:-}
+      # 宿主机 HTTPS 映射端口：供应用内 80→443 跳转拼出正确目标（非 443 时带端口）
+      LMONITORSERVER_PUBLIC_HTTPS_PORT: ${LMONITORSERVER_HTTPS_PORT:-443}
+      LMONITORSERVER_ADMIN_USER: ${LMONITORSERVER_ADMIN_USER:-admin}
+      LMONITORSERVER_ADMIN_PASSWORD: ${LMONITORSERVER_ADMIN_PASSWORD:-}
+    volumes:
+      - ${LMONITORSERVER_STATE_DIR:-./lmonitorserver}/data:/opt/lmonitorserver/data
+      - ${LMONITORSERVER_STATE_DIR:-./lmonitorserver}/logs:/opt/lmonitorserver/logs
+      - ${LMONITORSERVER_STATE_DIR:-./lmonitorserver}/backup:/opt/lmonitorserver/backup
+      - ${LMONITORSERVER_STATE_DIR:-./lmonitorserver}/ssl:/etc/lmonitorserver/ssl
+    # 容器内以非 root 用户（lmonitorserver, uid 10001）绑定 443/80；Docker 20.10+ 默认允许，
+    # 这里显式声明一次以兼容较旧版本的 Docker 守护进程。
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=0
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import ssl,urllib.request; urllib.request.urlopen('https://127.0.0.1/api/health', context=ssl._create_unverified_context(), timeout=4)"]
+      interval: 30s
+      timeout: 12s
+      retries: 4
+      start_period: 15s

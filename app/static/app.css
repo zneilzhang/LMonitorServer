@@ -1,0 +1,33 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+html { background: #070b12; }
+body {
+  margin: 0; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(1000px 520px at 20% 0%, #1e3a5f 0%, #0b1220 55%, #070b12 100%);
+  color: #e6edf7; font-size: 14px;
+  font-family: -apple-system, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}
+.card {
+  width: 360px; max-width: calc(100vw - 32px);
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12);
+  border-radius: 14px; padding: 28px 26px 22px;
+  box-shadow: 0 18px 44px rgba(0,0,0,.45); backdrop-filter: blur(8px);
+}
+h1 { margin: 0 0 4px; font-size: 20px; letter-spacing: .5px; }
+.sub { color: #8fa6c4; font-size: 12px; margin-bottom: 20px; }
+label { display: block; color: #8fa6c4; font-size: 12px; margin: 14px 0 6px; }
+input {
+  width: 100%; padding: 9px 12px; border-radius: 9px; outline: none;
+  background: rgba(0,0,0,.28); color: #e6edf7; font-size: 14px;
+  border: 1px solid rgba(255,255,255,.16);
+  font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+}
+input:focus { border-color: #4f9cf9; box-shadow: 0 0 0 3px rgba(79,156,249,.18); }
+button {
+  width: 100%; margin-top: 22px; padding: 10px 0; border: none; border-radius: 9px;
+  background: linear-gradient(180deg, #4f9cf9, #2f7ee0); color: #fff;
+  font-size: 14px; font-weight: 600; cursor: pointer;
+}
+button:disabled { opacity: .6; cursor: default; }
+#err { margin-top: 14px; min-height: 18px; color: #ff7b7b; font-size: 12.5px; }
+.foot { margin-top: 16px; color: #6f86a4; font-size: 11px; text-align: center; }

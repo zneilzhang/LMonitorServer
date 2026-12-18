@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LMonitorServer - 帮助</title>
+<link rel="stylesheet" href="/assets/app.css?v=20261212c">
+<style>
+  /* == LMonitorServer 帮助页（v1.1）。暗色 #070b12 + 蓝青强调，沿用看板/服务器管理的卡片与徽标规范。
+     app.css 供登录页使用（body 居中、.card/按钮全宽），此处逐项覆盖。页面纯静态、无第三方依赖。 */
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  html { background: #070b12; }
+  body {
+    margin: 0; height: 100vh; overflow: hidden;
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
+    background: radial-gradient(1000px 520px at 20% 0%, #1e3a5f 0%, #0b1220 55%, #070b12 100%);
+    color: #e6edf7; font-size: 13px;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  }
+  .sp { flex: 1; }
+  .mono { font-family: "SFMono-Regular", Menlo, Consolas, monospace; }
+
+  /* ---------- 顶部标题栏 ---------- */
+  .bar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 10px 20px;
+         background: rgba(255,255,255,.05); border-bottom: 1px solid rgba(255,255,255,.1); }
+  .bar b { font-size: 16px; letter-spacing: .5px; }
+  .bar .crumb { color: #5d7292; }
+  .bar .page { color: #9db4d3; font-size: 13px; }
+  .bar a { color: #9db4d3; font-size: 13px; text-decoration: none;
+           border: 1px solid rgba(255,255,255,.15); border-radius: 8px; padding: 5px 12px; }
+  .bar a:hover { color: #e6edf7; border-color: rgba(255,255,255,.3); }
+  .bar button { width: auto; margin: 0; padding: 5px 12px; border: 1px solid rgba(255,255,255,.15);
+                border-radius: 8px; background: none; color: #9db4d3; font-size: 13px;
+                font-weight: 400; cursor: pointer; font-family: inherit; }
+  .bar button:hover:not(:disabled) { color: #e6edf7; border-color: rgba(255,255,255,.3); }
+  .bar button:disabled { opacity: .5; cursor: default; }
+  .bar .who { color: #8fa6c4; font-size: 12.5px; margin-right: 4px; }
+
+  /* ---------- 滚动主体 ---------- */
+  .wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 40px;
+          scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent; }
+  .wrap::-webkit-scrollbar { width: 9px; }
+  .wrap::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 5px; }
+  .inner { max-width: 1060px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+  /* ---------- 页首 ---------- */
+  .hero { display: flex; align-items: flex-end; gap: 12px; padding: 4px 2px 2px; }
+  .hero h1 { margin: 0; font-size: 21px; letter-spacing: .4px; }
+  .hero h1 .sl { color: #4a5f7d; font-weight: 400; margin: 0 6px; }
+  .hero .ver { color: #5d7292; font-size: 11.5px; }
+  .hero .sub { color: #8fa6c4; font-size: 12.5px; margin-bottom: 3px; }
+  .jump { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px; }
+  .jump a { color: #9db4d3; font-size: 12px; text-decoration: none; padding: 3px 9px;
+            border: 1px solid rgba(255,255,255,.12); border-radius: 20px; background: rgba(255,255,255,.03); }
+  .jump a:hover { color: #e6edf7; border-color: rgba(79,156,249,.6); background: rgba(79,156,249,.1); }
+
+  /* ---------- 区块 ---------- */
+  section.blk { background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.1);
+                border-radius: 12px; padding: 14px 16px 16px; }
+  h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 10px; font-size: 15px; font-weight: 600;
+       letter-spacing: .3px; }
+  h2 .n { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 7px; font-size: 12px;
+          display: flex; align-items: center; justify-content: center;
+          color: #cfe4ff; background: rgba(79,156,249,.16); border: 1px solid rgba(79,156,249,.38); }
+  h2 .tag { color: #6f86a4; font-size: 11.5px; font-weight: 400; }
+  .lead { margin: 0 0 10px; color: #9db4d3; font-size: 12.5px; line-height: 1.8; }
+  .muted { color: #6f86a4; font-size: 11.5px; }
+  .hintline { color: #8fa6c4; font-size: 12px; line-height: 1.75; }
+  a.lnk { color: #4f9cf9; text-decoration: none; }
+  a.lnk:hover { text-decoration: underline; }
+
+  /* ---------- 快速开始 ---------- */
+  .steps { list-style: none; margin: 0; padding: 0; display: grid;
+           grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .steps li { position: relative; background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.09);
+              border-radius: 10px; padding: 10px 12px 11px; line-height: 1.75; font-size: 12.5px; color: #c4d3e7; }
+  .steps .sn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+               border-radius: 50%; background: rgba(79,156,249,.2); border: 1px solid rgba(79,156,249,.45);
+               color: #cfe4ff; font-size: 11px; margin-right: 6px; }
+  .steps b { color: #e6edf7; }
+  .steps .muted { display: block; margin-top: 3px; }
+  .note { margin-top: 10px; padding: 8px 11px; border-radius: 9px; font-size: 12px; line-height: 1.75;
+          color: #ffd9a0; background: rgba(255,203,112,.07); border: 1px solid rgba(255,203,112,.28); }
+  .note b { color: #ffe4b0; }
+
+  /* ---------- 按类型安装 ---------- */
+  .typelist { display: flex; flex-direction: column; gap: 10px; }
+  .tcard { background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.09); border-radius: 10px;
+           padding: 10px 12px 11px; }
+  .tcard:hover { border-color: rgba(79,156,249,.32); }
+  .tchead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tname { font-size: 13.5px; font-weight: 600; }
+  .tstate { font-size: 11px; border-radius: 20px; padding: 1.5px 8px; border: 1px solid transparent;
+            white-space: nowrap; }
+  .tstate.ready { color: #4be08b; background: rgba(61,220,132,.12); border-color: rgba(61,220,132,.35); }
+  .tstate.dev { color: #ffd27d; background: rgba(255,210,125,.1); border-color: rgba(255,210,125,.32); }
+  .tstate.reg { color: #9fb0c9; background: rgba(159,176,201,.1); border-color: rgba(159,176,201,.28); }
+  .tmode { color: #8fa6c4; font-size: 11.5px; }
+  .trow { margin-top: 6px; color: #9db4d3; font-size: 12px; line-height: 1.7; }
+  .trow .k { color: #7f93b0; }
+  .dl { display: inline-flex; align-items: center; gap: 5px; margin: 2px 8px 2px 0;
+        padding: 3px 10px; border-radius: 7px; text-decoration: none; font-size: 11.5px;
+        color: #bfe0ff; background: rgba(79,156,249,.1); border: 1px solid rgba(79,156,249,.34); }
+  .dl:hover { color: #fff; background: rgba(79,156,249,.22); border-color: rgba(79,156,249,.7); }
+  .dl .ico { font-size: 11px; opacity: .9; }
+  .nodl { color: #6f86a4; font-size: 12px; }
+
+  .cmdbox { margin-top: 8px; background: #050910; border: 1px solid rgba(255,255,255,.1);
+            border-radius: 9px; overflow: hidden; }
+  .cmdhead { display: flex; align-items: center; gap: 8px; padding: 5px 9px;
+             background: rgba(255,255,255,.03); border-bottom: 1px solid rgba(255,255,255,.07);
+             color: #7f93b0; font-size: 11px; }
+  .cmdhead code { color: #ffcf8a; background: rgba(255,207,138,.1); border-radius: 4px; padding: 0 4px; }
+  .cmdbox pre { margin: 0; padding: 9px 11px; overflow-x: auto; color: #cfe0f5; font-size: 11.5px;
+                line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .copy { width: auto; margin: 0; padding: 2px 9px; border-radius: 6px; border: 1px solid rgba(255,255,255,.18);
+          background: rgba(255,255,255,.05); color: #c4d3e7; font-size: 11px; font-weight: 400;
+          cursor: pointer; font-family: inherit; }
+  .copy:hover { color: #e6edf7; border-color: rgba(79,156,249,.6); background: rgba(79,156,249,.12); }
+  .copyhint { padding: 0 11px 8px; font-size: 11px; color: #ffd27d; }
+  .copyhint.ok { color: #7ee2a8; }
+
+  /* ---------- 看板说明 ---------- */
+  .kv { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .kv .it { background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.08); border-radius: 9px;
+            padding: 7px 10px 8px; font-size: 12px; color: #9db4d3; line-height: 1.7; }
+  .kv .it b { color: #e6edf7; }
+  .stlist { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .st { display: flex; align-items: center; gap: 9px; font-size: 12px; color: #9db4d3; line-height: 1.7; }
+  .st .badge { flex: 0 0 auto; }
+  .badge { display: inline-block; padding: 1.5px 8px; border-radius: 20px; font-size: 11px;
+           white-space: nowrap; border: 1px solid transparent; min-width: 88px; text-align: center; }
+  .badge.online { color: #4be08b; background: rgba(61,220,132,.12); border-color: rgba(61,220,132,.35); }
+  .badge.offline { color: #ff8f8f; background: rgba(255,123,123,.1); border-color: rgba(255,123,123,.3); }
+  .badge.no_key { color: #9fb0c9; background: rgba(159,176,201,.1); border-color: rgba(159,176,201,.28); }
+  .badge.not_instrumented { color: #9fb0c9; background: rgba(159,176,201,.1); border-color: rgba(159,176,201,.28); }
+  .dotdemo { display: inline-block; width: 11px; height: 11px; border-radius: 50%; vertical-align: -1px;
+             background: #3ddc84; box-shadow: 0 0 7px rgba(61,220,132,.85); animation: hbdemo 1s steps(1) infinite; }
+  @keyframes hbdemo { 0%, 49.9% { background: #3ddc84; box-shadow: 0 0 7px rgba(61,220,132,.85); }
+                      50%, 100% { background: #ffffff; box-shadow: 0 0 7px rgba(255,255,255,.8); } }
+
+  /* ---------- 历史查询 ---------- */
+  .btnrow { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .btn { display: inline-block; text-decoration: none; padding: 6px 16px; border-radius: 8px;
+         font-size: 12.5px; color: #c4d3e7; border: 1px solid rgba(255,255,255,.16);
+         background: rgba(255,255,255,.05); }
+  .btn:hover { color: #e6edf7; border-color: rgba(255,255,255,.32); }
+  .btn.primary { color: #fff; font-weight: 600; border-color: transparent;
+                 background: linear-gradient(180deg, #4f9cf9, #2f7ee0); }
+  .btn.primary:hover { filter: brightness(1.08); }
+
+  /* ---------- FAQ ---------- */
+  .faq { border: 1px solid rgba(255,255,255,.09); border-radius: 9px; background: rgba(0,0,0,.2);
+         margin-bottom: 8px; overflow: hidden; }
+  .faq summary { cursor: pointer; padding: 9px 12px; font-size: 12.5px; color: #d7e3f4;
+                 list-style: none; display: flex; align-items: center; gap: 8px; }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::before { content: "▸"; color: #4f9cf9; font-size: 11px; transition: transform .15s; }
+  .faq[open] summary::before { transform: rotate(90deg); }
+  .faq summary:hover { background: rgba(79,156,249,.07); }
+  .faq .body { padding: 0 12px 11px; color: #9db4d3; font-size: 12px; line-height: 1.8; }
+  .faq .body .cmdbox { margin-top: 7px; }
+  .faq .body code { color: #ffcf8a; background: rgba(255,207,138,.09); border-radius: 4px; padding: 0 4px;
+                    font-family: "SFMono-Regular", Menlo, Consolas, monospace; font-size: 11.5px; }
+
+  .foot { color: #4a5f7d; font-size: 11px; text-align: center; padding-top: 2px; }
+
+  /* ---------- 窄屏 ---------- */
+  @media (max-width: 900px) {
+    .steps { grid-template-columns: 1fr; }
+    .kv { grid-template-columns: 1fr; }
+    .wrap { padding: 12px 12px 32px; }
+    .bar { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+  <!-- 顶部标题栏：与看板保持同一套菜单顺序 -->
+  <div class="bar">
+    <b>LMonitorServer</b><span class="crumb">/</span><span class="page">帮助</span>
+    <span class="sp"></span>
+    <span class="who" id="who"></span>
+    <a href="/">返回看板</a>
+    <a href="/overview">状态总览</a>
+    <a href="/history">历史查询</a>
+    <a href="/servers" target="_blank" rel="noopener">服务器管理</a>
+    <button id="btnLogout" type="button">退出登录</button>
+  </div>
+
+  <main class="wrap">
+    <div class="inner">
+      <div class="hero">
+        <h1>LMonitorServer<span class="sl">/</span>帮助</h1>
+        <span class="sp"></span>
+        <span class="ver">v1.1 · 零构建前端</span>
+      </div>
+      <div class="jump">
+        <a href="#s1">1 快速开始</a>
+        <a href="#s2">2 按类型安装</a>
+        <a href="#s3">3 看板操作</a>
+        <a href="#s4">4 历史查询</a>
+        <a href="#s5">5 常见问题</a>
+        <a href="#s6">6 未来扩展</a>
+      </div>
+
+      <!-- 1 快速开始 -->
+      <section class="blk" id="s1">
+        <h2><span class="n">1</span>快速开始</h2>
+        <ol class="steps">
+          <li><span class="sn">1</span><b>登录控制台</b>
+            <span class="muted">使用管理员分配的账号登录，会话 12 小时，过期自动回到登录页。</span></li>
+          <li><span class="sn">2</span><b>新增服务器并复制安装命令</b>
+            <span class="muted">在 <a class="lnk" href="/servers" target="_blank" rel="noopener">服务器管理</a>
+              填写名称、IP、类型，保存后弹窗会显示一次性探针密钥与完整安装命令。</span></li>
+          <li><span class="sn">3</span><b>在目标机执行命令</b>
+            <span class="muted">按类型选择第 2 节对应命令；探针上报后 10 秒内看板出现该主机，
+              卡片心跳灯开始绿白交替。</span></li>
+        </ol>
+        <div class="note"><b>密钥只显示一次。</b>新增服务器或轮换密钥时弹窗中的密钥/命令请立即复制保存；
+          关闭弹窗后无法再次查看，只能轮换密钥并重新安装探针。</div>
+      </section>
+
+      <!-- 2 按服务器类型安装 -->
+      <section class="blk" id="s2">
+        <h2><span class="n">2</span>按服务器类型安装<span class="tag">每类一个独立下载入口</span></h2>
+        <p class="lead">下载链接均为公开接口（无需登录）：<span class="mono">/install/…</span>。
+          安装命令模板中的 <code class="mono">&lt;PROBE_KEY&gt;</code> 为占位符，
+          <b>完整命令请在服务器管理页新增/轮换密钥时复制，密钥只显示一次</b>。</p>
+        <div class="typelist" id="typeList">
+          <div class="muted">正在载入服务器类型…</div>
+        </div>
+      </section>
+
+      <!-- 3 看板操作说明 -->
+      <section class="blk" id="s3">
+        <h2><span class="n">3</span>看板操作说明</h2>
+        <div class="stlist">
+          <div class="st"><span class="badge online">在线</span>15 秒内有探针上报；卡片心跳灯每秒在
+            <span class="dotdemo"></span> 绿/白之间交替。</div>
+          <div class="st"><span class="badge offline">离线</span>超过 15 秒未上报；心跳灯常亮灰，
+            卡片第三行显示最后上报时间。</div>
+          <div class="st"><span class="badge no_key">密钥未配置</span>已登记但未生成/已清空密钥；
+            心跳灯常亮灰，请到服务器管理轮换密钥。</div>
+          <div class="st"><span class="badge not_instrumented">未接入探针</span>Android、鸿蒙等本期仅登记的类型；
+            心跳灯常亮灰，不产生心跳与指标。</div>
+        </div>
+        <div class="kv">
+          <div class="it"><b>心跳指示灯</b><br>直径 11px 圆点，在线时每 1 秒绿白交替（与 1s pulse 探测同频），
+            过渡柔和；非在线状态常亮灰，鼠标悬停可看原因。</div>
+          <div class="it"><b>点击卡片看详情</b><br>右侧展示 CPU / 内存 / 下行 / 上行四项指标、
+            实时心跳曲线（Canvas 心电图）与 Top 5 进程；按 Esc 或 ✕ 关闭。</div>
+          <div class="it"><b>左右分栏可拖动</b><br>拖动中间分隔条调整左栏宽度（200–480px，右栏至少 360px），
+            松手后记忆到浏览器 localStorage；双击分隔条复位，聚焦后可用 ←/→ 微调。</div>
+          <div class="it"><b>刷新频率</b><br>服务器列表 2 秒、选中详情 2 秒、心跳探测 1 秒；
+            接口异常时顶部出现提示条并自动重试，不白屏。</div>
+          <div class="it"><b>状态总览（右上角入口）</b><br>点击顶部「状态总览」进入独立大屏页：顶部 KPI 汇总
+            （总数/在线/离线/未配置密钥/未接入探针/平均下行/平均上行/最高占用进程）、左侧状态分布 / 数据库与 Nginx
+            角色服务器清单 / 离线异常（紧凑表格，显示服务器/IP/状态/离线时长）、中间服务器清单表格（名称、IP、CPU、内存、上传、下载、
+            运行时长、负载）、右侧选中服务器详情（标题带「已选中 名称 IP」，CPU/内存/网速、心跳折线与更高的网络速率折线）
+            以及底部通栏「各服务器 Top 5」进程 CPU 饼图（一服务器一饼图，每屏 3–5 个，可按 10 秒 / 20 秒切换自动轮播）；
+            点击任意行/清单项/饼图切换详情。服务器较多时，服务器清单、角色服务器清单、离线异常表格均可滚动查看，
+            正反链图自动变为单行胶片布局并可横向滚动。在「服务器管理」中可为服务器勾选数据库、Nginx、Web、
+            其他角色标签，总览页按角色实时展示对应服务器清单。</div>
+          <div class="it"><b>服务器 IP 正/反链图（v1.6 / 总览放大弹窗）</b><br>状态总览页中间下部、实时看板底部各有一张「服务器 IP 正/反链图」：
+            节点为纳管服务器（按状态着色、显示名称与 IP）以及链路涉及的外部对端 IP；有向边来自在线服务器探针上报的
+            ESTABLISHED TCP 连接——<b>正向链（出站）</b>=服务器主动连接对端（服务器IP→对端IP），<b>反向链（入站）</b>=对端主动连接服务器（对端IP→服务器IP），
+            两侧都观测到显示为双向确认。支持「全部 / 正向 / 反向」筛选、悬停查看连接条数与端口，点击服务器节点可切换选中详情；
+            在状态总览页点击正反链图任意位置或右上角「放大 ⤢」按钮，会弹出足够大的完整链路图窗口（自动网格排布全部节点，
+            数据实时同步、筛选/悬停/选节点均可用），可拖动窗口右下角改变大小，点击弹窗右上角 ✕ 关闭；
+            数据每 2 秒刷新。旧版探针需在「服务器管理」重新执行安装/更新命令后才会开始上报连接数据。</div>
+        </div>
+      </section>
+
+      <!-- 4 历史查询 -->
+      <section class="blk" id="s4">
+        <h2><span class="n">4</span>历史查询</h2>
+        <p class="lead">历史页用于回看指标曲线与某一时刻的进程快照，数据来自同一套探针上报。</p>
+        <div class="kv">
+          <div class="it"><b>指标</b><br>CPU%、内存%、下行 kb/s、上行 kb/s、心跳（次/桶）。</div>
+          <div class="it"><b>时间范围</b><br>预设最近 1 / 6 / 24 小时与 7 天，也可自定义开始/结束时间；
+            跨度上限 90 天。</div>
+          <div class="it"><b>数据源</b><br>最近 7 天优先原始数据（raw），更早自动走分钟聚合（agg）；
+            心跳无聚合，超过 7 天无数据。</div>
+          <div class="it"><b>进程回溯</b><br>选择时间点查看该时刻前 60 秒内最近一批 Top5 进程
+            （PID、名称、CPU%、MEM%、用户）。</div>
+        </div>
+        <div class="btnrow">
+          <a class="btn primary" href="/history">打开历史查询</a>
+          <a class="btn" href="/servers" target="_blank" rel="noopener">服务器管理</a>
+        </div>
+      </section>
+
+      <!-- 5 常见问题 -->
+      <section class="blk" id="s5">
+        <h2><span class="n">5</span>常见问题</h2>
+
+        <details class="faq">
+          <summary>探针返回 401 / 密钥错误或被轮换</summary>
+          <div class="body">
+            401 表示 <code>X-Probe-Key</code> 缺失或与服务端不匹配。密钥只在新增/轮换时显示一次，
+            轮换后旧密钥立即失效，需要在目标机重新执行安装命令。排查顺序：服务器管理页确认该服务器
+            「密钥指纹」不为空 → 轮换密钥 → 用新命令重装探针 → 看板状态恢复在线。
+          </div>
+        </details>
+
+        <details class="faq">
+          <summary>下载脚本或上报时提示证书错误</summary>
+          <div class="body">
+            本系统默认使用自签证书。Linux/macOS 下载脚本需带 <code>-k</code>（或 <code>--insecure</code>），
+            Windows 安装命令模板已内置显式 TLS1.2 与 .NET 证书信任策略，并显式清除旧会话残留的脚本块证书回调（避免「此线程中没有可用于运行脚本的运行空间」错误）；若同一 PowerShell 窗口执行过旧版命令失败，建议新开一个管理员 PowerShell 窗口再执行；浏览器首次访问需手动信任证书。
+            若已部署正式证书，可去掉 <code>-k</code> 与证书回调。
+          </div>
+        </details>
+
+        <details class="faq">
+          <summary>探针是否在运行？排查命令</summary>
+          <div class="body">
+            Linux（systemd）：
+            <div class="cmdbox"><pre class="mono">systemctl status lmonitorserver-probe --no-pager
+journalctl -u lmonitorserver-probe -n 50 --no-pager</pre></div>
+            macOS（launchd）：
+            <div class="cmdbox"><pre class="mono">sudo launchctl print system/com.lmonitorserver.probe</pre></div>
+            Windows（计划任务，管理员 PowerShell / CMD）：
+            <div class="cmdbox"><pre class="mono">schtasks /Query /TN LMonitorServerProbe /V /FO LIST</pre></div>
+          </div>
+        </details>
+
+        <details class="faq">
+          <summary>看板卡片显示「等待数据」</summary>
+          <div class="body">
+            表示服务器在线（心跳正常）但还没有指标采样。刚创建或探针刚启动时会出现，通常 10 秒内自动补齐；
+            若持续存在，检查探针日志是否有上报失败（端口、密钥、证书），以及服务器管理页的 IP 是否填错。
+          </div>
+        </details>
+
+        <details class="faq">
+          <summary>离线后一直不恢复</summary>
+          <div class="body">
+            依次检查：目标机能否访问 <span class="mono">https://&lt;LMONITORSERVER_HOST&gt;/api/health</span>；
+            探针服务是否运行（见上一条）；密钥是否被轮换；系统时间是否偏差过大。
+            恢复上报后状态会在下一次 2 秒轮询自动变回在线。
+          </div>
+        </details>
+      </section>
+
+      <!-- 6 未来扩展 -->
+      <section class="blk" id="s6">
+        <h2><span class="n">6</span>未来扩展</h2>
+        <p class="lead">新增操作系统类型时，只需两步：在服务端登记新的类型标识与下载白名单，
+          再提供对应的探针脚本与安装脚本；本页的类型清单由前端数据数组渲染，
+          新增条目后会随页面一起展示，无需改动后端接口。</p>
+        <div class="hintline">
+          · 采集端复刻现有 Linux/macOS/Windows 探针的 <span class="mono">POST /api/ingest</span> 协议即可接入；<br>
+          · 暂不支持的类型（如 Android、鸿蒙）会以「未接入探针」状态登记，不影响其他服务器；<br>
+          · 所有下载入口保持公开路径 <span class="mono">/install/&lt;文件名&gt;</span>，仅白名单文件可下载。
+        </div>
+      </section>
+
+      <div class="foot">LMonitorServer · 帮助页为纯静态页面，不依赖第三方脚本与 CDN</div>
+    </div>
+  </main>
+
+<script src="/assets/errorlog.js?v=0.0.9"></script>
+<script src="/assets/help.js?v=20261217c"></script>
+</body>
+</html>
