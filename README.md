@@ -40,6 +40,169 @@ lmonitorserver/
 
 ---
 
+## 安装指导手册（Ubuntu / OpenEuler 离线安装包）
+
+GitHub Release（v0.0.9）：<https://github.com/zneilzhang/LMonitorServer/releases/tag/v0.0.9>
+
+### 1. 适用范围与前置条件
+
+| 项目 | 要求 |
+|---|---|
+| 操作系统 | **OpenEuler 24.03 LTS**（系统 Python 3.11）或 **Ubuntu 24.04 LTS 及以上**（系统 Python 3.12 / 3.13 / 3.14） |
+| CPU 架构 | x86_64 或 aarch64（包内已同时内置两架构 wheels） |
+| Python | 3.11–3.14，且包含 `sqlite3` 与 `ssl` 模块（自检：`python3 -c "import sqlite3, ssl; print('ok')"`） |
+| 初始化系统 | systemd（服务由 `systemctl` 托管） |
+| 权限 | root（`sudo`），需要创建系统用户并监听 443/80 端口 |
+| 端口 | 443（HTTPS，必需）、80（HTTP 跳转，建议开放） |
+| 磁盘 | 约 300 MB（代码 + vendor），数据另计 |
+| 网络 | 完全离线安装；仅浏览器/探针访问服务端时需要网络 |
+
+> 说明：项目依赖 `fastapi==0.167.0` / `uvicorn==0.56.0` 要求 Python ≥ 3.11。**Ubuntu 22.04** 默认 Python 3.10，请先安装 python3.11+ 或改用 Docker 交付方式；OpenEuler 22.03 同理。OpenEuler 24.03 LTS 与 Ubuntu 24.04 LTS 默认自带版本可直接开箱使用。
+
+安装前确认端口空闲：
+
+```bash
+ss -lntp | grep -E ':(80|443)\b' || echo "443/80 空闲"
+```
+
+### 2. 下载并校验安装包
+
+在 GitHub Releases 页面下载以下两个文件到目标机同一目录（例如 `/root`）：
+
+- `lmonitorserver-0.0.9-offline.tar.gz`
+- `lmonitorserver-0.0.9-offline.tar.gz.sha256`
+
+也可在已登录 `gh` 的机器上执行：
+
+```bash
+gh release download v0.0.9 --repo zneilzhang/LMonitorServer \
+  --pattern 'lmonitorserver-0.0.9-offline.tar.gz*' -D /root
+```
+
+校验（必须通过后再解压）：
+
+```bash
+cd /root
+sha256sum -c lmonitorserver-0.0.9-offline.tar.gz.sha256
+```
+
+### 3. 解压与一键安装
+
+```bash
+tar xzf lmonitorserver-0.0.9-offline.tar.gz -C /root
+cd /root/lmonitorserver-0.0.9-offline
+
+# 将 <服务器IP> 替换为探针可达的本机 IP 或域名
+sudo bash install.sh --ip <服务器IP>
+```
+
+安装脚本会自动完成：
+
+1. 输出操作系统与 Python 信息，按当前 Python ABI 从 `wheels/<架构>` 中选择 23 个匹配 wheel 解包到 `/opt/lmonitorserver/vendor`（不调用 pip、不联网）
+2. 创建系统用户 `lmonitorserver` 与 `/opt/lmonitorserver/{app,probes,vendor,tools,data,logs,backup,bin}`
+3. 初始化 SQLite 数据库并创建管理员账号（未指定密码时随机生成并仅打印一次）
+4. 使用内置 `cryptography` 生成自签证书到 `/etc/lmonitorserver/ssl/`（SAN 含 IP 与主机名）
+5. 选择部署模式并写入 systemd 服务单元：
+   - 系统已安装 nginx → **nginx 反代模式**：应用监听 `127.0.0.1:8080`，nginx 监听 443/80（OpenEuler 使用 `nginx` 用户，Ubuntu 使用 `www-data` 用户）
+   - 未安装 nginx → **直接 TLS 模式**：应用监听 `0.0.0.0:443` 并自动将 80 跳转至 443
+6. 自动放行防火墙：OpenEuler `firewalld`（运行时）、Ubuntu `ufw`（启用时）放行 443/80
+7. 启动服务并调用 `https://127.0.0.1/api/health` 做健康检查
+
+可选安装参数：
+
+| 参数 | 说明 |
+|---|---|
+| `--ip <IP或域名>` | 对外访问地址，写入证书 SAN、探针安装命令与 `LMONITORSERVER_PUBLIC_BASE`；不填时自动探测本机出口 IPv4 |
+| `--admin-user <用户名>` | 初始管理员用户名，默认 `admin` |
+| `--admin-password <密码>` | 指定初始管理员密码；不填则随机生成并打印一次 |
+| `--mode auto\|nginx\|direct` | 部署模式，默认 `auto`（有 nginx 用 nginx，否则直连 TLS） |
+| `--https-port <端口>` | HTTPS 端口，默认 443（非 443 时探针安装命令自动带端口） |
+| `--upgrade` | 升级模式：保留数据库、账号与证书，仅更新代码与依赖 |
+
+> 注意：nginx 模式会重写 `/etc/nginx/nginx.conf`（首次安装会把原文件备份到 `/opt/lmonitorserver/backup/nginx.conf.orig.<时间戳>`）。若目标机已有其它 nginx 业务配置，请先确认可覆盖，或使用 `--mode direct` 避免修改 nginx。
+
+安装完成后终端会打印访问地址、管理员账号与一次性密码，请立即记录并妥善保存。
+
+### 4. 安装后验证
+
+```bash
+# 服务状态（应为 active）
+sudo systemctl status lmonitorserver --no-pager
+
+# 健康检查（应为 {"ok":true,...}）
+curl -sk https://127.0.0.1/api/health
+
+# 查看启动日志（排查问题用）
+sudo journalctl -u lmonitorserver -n 100 --no-pager
+```
+
+浏览器访问：
+
+- 实时看板：`https://<服务器IP>/`
+- 服务器状态总览：`https://<服务器IP>/overview`
+
+自签证书首次访问会告警，选择「高级 → 继续访问」即可；也可将 `/etc/lmonitorserver/ssl/lmonitorserver.crt` 导入客户端受信任根证书。
+
+登录后在「服务器管理」新增服务器，复制页面生成的一次性安装命令到被监控主机以 root 执行即可接入探针（OpenEuler / Ubuntu / CentOS 使用 `/install/linux.sh`，macOS 使用 `/install/macos.sh`，Windows 使用 `/install/windows.ps1`）；看板显示该服务器在线即部署成功。
+
+### 5. Ubuntu 与 OpenEuler 差异说明
+
+| 项目 | OpenEuler | Ubuntu |
+|---|---|---|
+| 推荐版本 | 24.03 LTS | 24.04 LTS 及以上 |
+| 系统 Python | 3.11（自带） | 3.12（24.04 自带），同时支持 3.13 / 3.14 |
+| nginx 运行用户 | `nginx` | `www-data`（脚本自动识别） |
+| 防火墙 | `firewalld`（自动放行） | `ufw`（仅 active 时自动放行） |
+| 服务管理 | `systemctl` / `journalctl` | `systemctl` / `journalctl` |
+| 离线依赖 | 安装包内置多版本 wheels，按 Python ABI 自动筛选 | 同左 |
+
+### 6. 日常运维命令
+
+```bash
+# 服务控制
+sudo systemctl start lmonitorserver
+sudo systemctl stop lmonitorserver
+sudo systemctl restart lmonitorserver
+sudo systemctl status lmonitorserver
+sudo journalctl -u lmonitorserver -n 100 -f
+
+# 管理员密码重置 / 数据库确认
+sudo /opt/lmonitorserver/bin/lmonitorserver-cli set-password --username admin --password '新密码'
+sudo /opt/lmonitorserver/bin/lmonitorserver-cli init-db
+
+# 手动触发在线备份（产物在 /opt/lmonitorserver/backup/）
+sudo -u lmonitorserver bash -c 'cd /opt/lmonitorserver && PYTHONPATH=/opt/lmonitorserver/vendor python3 -c "from app.jobs import run_job; print(run_job(\"backup\"))"'
+
+# 升级（使用新版离线包目录执行；保留数据、账号与证书）
+sudo bash install.sh --ip <原地址> --upgrade
+
+# 卸载（先备份 /opt/lmonitorserver/data 与 /etc/lmonitorserver/ssl）
+sudo systemctl disable --now lmonitorserver
+sudo rm -f /etc/systemd/system/lmonitorserver.service && sudo systemctl daemon-reload
+sudo rm -rf /opt/lmonitorserver /etc/lmonitorserver
+sudo userdel lmonitorserver
+```
+
+关键持久化路径：数据库 `/opt/lmonitorserver/data/lmonitorserver.db`、证书 `/etc/lmonitorserver/ssl/`、备份 `/opt/lmonitorserver/backup/`；升级或迁移前必须先备份数据库。
+
+### 7. 常见问题
+
+| 现象 | 处理 |
+|---|---|
+| 提示「需要 Python 3.11-3.14」 | 确认目标系统版本满足要求；Ubuntu 22.04 需先安装 python3.11+，或改用 Docker 交付 |
+| 提示缺 `sqlite3`/`ssl` 模块 | 安装系统完整的 python3 标准库包后重试 |
+| 证书告警 | 自签证书正常现象；点「高级 → 继续访问」或导入 `.crt` 信任 |
+| 443 启动失败 | 检查端口占用：`ss -lntp \| grep 443`；或改用 `--mode nginx` / `--https-port` |
+| nginx 模式返回 502 | 检查 `systemctl status lmonitorserver` 与 `journalctl -u lmonitorserver -n 50` |
+| 探针上报 401 | 密钥错误或被轮换，在「服务器管理」轮换后重新执行安装命令 |
+| 看板一直离线 | 确认目标机可访问 `https://<服务器IP>` 的 443 端口，检查探针服务状态与防火墙 |
+| 安装后页面仍是旧版 | 强制刷新（Ctrl/Cmd+Shift+R），服务端已对 HTML 设置 no-cache |
+| 升级后数据丢失 | 升级必须使用 `--upgrade`，且不要删除 `/opt/lmonitorserver/data`；升级前先备份数据库 |
+
+更完整的部署模式、IP/域名变更、备份恢复与探针接入细节见 [`packaging/README.md`](packaging/README.md)（即离线包内 `README.md`）。
+
+---
+
 ## 运行命令（快速开始）
 
 ### 方式一：Docker 部署（推荐）
