@@ -5,7 +5,7 @@
 LMonitorServer 是一个轻量级多服务器监控系统：服务端基于 **FastAPI + SQLite + 原生前端**，探针覆盖 Linux / macOS / Windows，支持实时看板、一屏大屏式「服务器状态总览」、历史趋势查询与离线部署。提供两种交付形态：
 
 - **Docker 单容器交付（推荐，当前生产形态）**：`lmonitorserver:0.0.9`（arm64 / amd64 双架构离线镜像），单容器直连 TLS 443、80 自动 301，数据挂载宿主机目录，一键安装/升级/迁移。
-- **裸机离线包交付**：仅依赖全新 OpenEuler 24.03 LTS 自带 `python3`（含 sqlite3），内置双架构 wheels，systemd 托管，无需 nginx/pip/venv/sudo，可选 nginx 反代。
+- **裸机离线包交付**：支持全新 **OpenEuler 24.03 LTS**（默认 Python 3.11）与 **Ubuntu 24.04 LTS 及以上**（默认 Python 3.12/3.13/3.14），内置双架构多版本 wheels，systemd 托管，无需 nginx/pip/venv/sudo，可选 nginx 反代（自动适配 OpenEuler/Ubuntu 用户与 firewalld/ufw 防火墙）。
 
 ---
 
@@ -134,7 +134,7 @@ cd dist && shasum -a 256 -c lmonitorserver-0.0.9-docker-offline.tar.gz.sha256
 ## 必须操作说明（部署与运维必读）
 
 1. **校验交付包**：解压前先核对 `.sha256`（`sha256sum -c <包>.sha256`），避免传输损坏。
-2. **安装前检查环境**：Docker 方式需 Docker 20.10+ 与 compose v2；裸机方式需全新 OpenEuler 24.03 LTS 自带 `python3`（3.11，含 sqlite3）；两种方式都需要 root 权限与 **443 端口**（80 用于 HTTP 跳转）。确认端口空闲：`ss -lntp | grep -E ':(80|443)\b'`；若启用 firewalld 需放行 443/80。
+2. **安装前检查环境**：Docker 方式需 Docker 20.10+ 与 compose v2；裸机方式需 OpenEuler 24.03 LTS（自带 `python3` 3.11）或 Ubuntu 24.04 LTS 及以上（自带 `python3` 3.12+，均含 sqlite3/ssl）；两种方式都需要 root 权限与 **443 端口**（80 用于 HTTP 跳转）。确认端口空闲：`ss -lntp | grep -E ':(80|443)\b'`；若启用 firewalld/ufw 需放行 443/80（安装脚本会自动放行）。
 3. **`--ip` 必须填写探针可达的地址**（本机内网/公网 IP 或域名）。它决定自签证书 SAN、探针安装命令和 `LMONITORSERVER_PUBLIC_BASE`；更换地址需重跑安装并重签证书，旧探针需按新地址更新。
 4. **安装后必须验证**：容器/服务状态健康（`healthy` / `active`）、`/api/health` 返回 200、浏览器能打开 `/` 与 `/overview`、新增一台服务器并按其安装命令部署探针后看板显示在线。
 5. **管理员密码**：首次安装随机密码只打印一次并写入 `.env`（裸机写入输出/元数据），请立即记录并妥善保管；忘记或需修改时执行 `set-password` 命令（见上）。请勿把 `.env` 或密码写入交付文档/代码仓库。

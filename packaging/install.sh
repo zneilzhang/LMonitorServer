@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 #
-# LMonitorServer 多服务器监控系统 —— OpenEuler 完全离线安装脚本
+# LMonitorServer 多服务器监控系统 —— OpenEuler / Ubuntu 完全离线安装脚本
 #
-# 设计目标：全新 OpenEuler 24.03 LTS 只要求自带 python3（3.11，含 sqlite3），
+# 设计目标：支持的发行版只要求自带 python3（3.11-3.14，含 sqlite3/ssl）：
+#           - OpenEuler 24.03 LTS（默认 Python 3.11）
+#           - Ubuntu 24.04 LTS 及以上（默认 Python 3.12/3.13/3.14）
 #           不需要联网，也不需要预装 nginx / pip / venv / openssl / sudo
 #           （优先使用系统自带 runuser，缺失时回退 sudo）。
-#           所有 Python 依赖以 wheel 形式内置，安装时直接解包到
+#           所有 Python 依赖以多版本 wheel 形式内置，安装时按当前 Python 版本筛选解包到
 #           /opt/lmonitorserver/vendor（不调用 pip），证书由 Python 生成。
+#           nginx 配置自动适配 OpenEuler(nginx) / Ubuntu(www-data)，防火墙自动适配 firewalld/ufw。
 #
 # 用法（root）：
 #   sudo bash install.sh --ip 192.168.10.20
@@ -77,15 +80,43 @@ done
 [ "$(id -u)" -eq 0 ] || die "请以 root 运行：sudo bash install.sh --ip <IP>"
 [ -f "$PKG_DIR/app/main.py" ] || die "包不完整：缺少 app/main.py（请在解压后的目录内执行）"
 
-command -v python3 >/dev/null 2>&1 || die "未找到 python3。OpenEuler 默认自带；如为最小化镜像，请用系统 ISO 安装 python3 后重试"
-PYVER="$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')"
-python3 - <<'PY' >/dev/null 2>&1 || die "当前 python3 缺少 sqlite3 模块，无法运行本系统（请安装系统自带 python3 完整包）"
-import sqlite3
-PY
-case "$PYVER" in
-  3.9|3.10|3.11|3.12|3.13) : ;;
-  *) warn "Python 版本为 $PYVER，包内原生依赖面向 3.9-3.13，可能不兼容（见 README 第 11 节）" ;;
-esac
+DISTRO_ID="unknown"
+DISTRO_NAME="unknown"
+if [ -r /etc/os-release ]; then
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  DISTRO_ID="${ID:-unknown}"
+  DISTRO_NAME="${PRETTY_NAME:-$DISTRO_ID}"
+fi
+info "操作系统：$DISTRO_NAME（$DISTRO_ID）"
+
+NOLOGIN="/sbin/nologin"
+[ -x /usr/sbin/nologin ] && NOLOGIN="/usr/sbin/nologin"
+
+# 选择可用的 Python（依赖要求 Python 3.11+，随包提供 cp311/312/313/314 + abi3 wheel）
+PYTHON_BIN=""
+PYVER=""
+for cand in python3 python3.14 python3.13 python3.12 python3.11; do
+  if command -v "$cand" >/dev/null 2>&1; then
+    cand_path="$(command -v "$cand")"
+    ver="$("$cand_path" -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null || true)"
+    major="${ver%%.*}"
+    minor="${ver#*.}"
+    if [ "$major" = "3" ] && [ "$minor" -ge 11 ] 2>/dev/null && [ "$minor" -le 14 ] && \
+       "$cand_path" -c 'import sqlite3, ssl' >/dev/null 2>&1; then
+      PYTHON_BIN="$cand_path"
+      PYVER="$ver"
+      break
+    fi
+  fi
+done
+if [ -z "$PYTHON_BIN" ]; then
+  FOUND="$(command -v python3 >/dev/null 2>&1 && python3 -V 2>&1 || echo '未找到 python3')"
+  die "需要 Python 3.11-3.14（含 sqlite3、ssl），当前：$FOUND。OpenEuler 24.03/Ubuntu 24.04 自带版本即可；Ubuntu 22.04 请先安装 python3.11+ 或使用 Docker 交付包"
+fi
+PY_TAG="cp${PYVER/./}"
+PY_MM="${PYVER/./}"
+info "Python：$PYVER（$PYTHON_BIN）"
 
 ARCH_RAW="$(uname -m)"
 case "$ARCH_RAW" in
@@ -109,7 +140,7 @@ info "目标目录：$APP_DIR｜架构：$ARCH｜Python：$PYVER｜对外地址�
 
 # ---------------------------------------------------------------- 2) 用户与目录
 if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
-  useradd -r -U -s /sbin/nologin -d "$APP_DIR" "$SERVICE_USER" || die "创建用户失败"
+  useradd -r -U -s "$NOLOGIN" -d "$APP_DIR" "$SERVICE_USER" || die "创建用户失败"
   info "已创建系统用户 $SERVICE_USER"
 fi
 mkdir -p "$APP_DIR"/{app,probes,data,logs,backup,bin,vendor} /etc/lmonitorserver/ssl
@@ -120,15 +151,41 @@ chmod 750 "$APP_DIR/data"
 info "解包内置依赖到 $APP_DIR/vendor（不访问网络、不调用 pip）..."
 rm -rf "$APP_DIR/vendor"
 mkdir -p "$APP_DIR/vendor"
+# 按当前 Python ABI 筛选 wheel：纯 Python(py3-none-any) + 兼容 abi3 + 当前 cpXX-cpXX
+wheel_ok() {
+  local base="$1" rest tag1 tag2
+  case "$base" in
+    *-none-any.whl) return 0 ;;
+    *-cp*) rest="${base#*-cp}" ;;
+    *) return 1 ;;
+  esac
+  tag1="${rest%%-*}"      # 例如 311 / 39 / 310
+  rest="${rest#*-}"
+  tag2="${rest%%-*}"      # 例如 cp311 / abi3
+  if [ "$tag2" = "abi3" ]; then
+    [ "$tag1" -le "$PY_MM" ] 2>/dev/null
+    return $?
+  fi
+  case "$tag2" in
+    cp*)
+      [ "cp$tag1" = "$PY_TAG" ] && [ "$tag2" = "$PY_TAG" ]
+      return $?
+      ;;
+  esac
+  return 1
+}
+WHEELS=()
 shopt -s nullglob
-WHEELS=("$PKG_DIR/wheels/$ARCH"/*.whl)
-[ ${#WHEELS[@]} -gt 0 ] || die "wheels/$ARCH 为空"
-for whl in "${WHEELS[@]}"; do
-  python3 -m zipfile -e "$whl" "$APP_DIR/vendor" >/dev/null || die "解包失败：$whl"
+for w in "$PKG_DIR/wheels/$ARCH"/*.whl; do
+  wheel_ok "$(basename "$w")" && WHEELS+=("$w")
 done
 shopt -u nullglob
+[ ${#WHEELS[@]} -gt 0 ] || die "wheels/$ARCH 为空或没有适配 Python $PYVER（$PY_TAG）的依赖"
+for whl in "${WHEELS[@]}"; do
+  "$PYTHON_BIN" -m zipfile -e "$whl" "$APP_DIR/vendor" >/dev/null || die "解包失败：$whl"
+done
 chmod -R a+rX "$APP_DIR/vendor"
-PYTHONPATH="$APP_DIR/vendor" python3 -c "import fastapi, uvicorn, cryptography" \
+PYTHONPATH="$APP_DIR/vendor" "$PYTHON_BIN" -c "import fastapi, uvicorn, cryptography" \
   || die "依赖自检失败：vendor 不完整或 Python 版本不匹配"
 
 # ---------------------------------------------------------------- 4) 代码与探针
@@ -145,11 +202,11 @@ chown -R root:root "$APP_DIR/app" "$APP_DIR/probes" "$APP_DIR/tools"
 chmod -R a+rX "$APP_DIR/app" "$APP_DIR/probes" "$APP_DIR/tools"
 
 # 运维包装脚本（无需 venv/pip 即可执行 CLI）
-cat > "$APP_DIR/bin/lmonitorserver-cli" <<'EOF'
+cat > "$APP_DIR/bin/lmonitorserver-cli" <<EOF
 #!/bin/sh
-APP_DIR=/opt/lmonitorserver
-cd "$APP_DIR" || exit 1
-PYTHONPATH="$APP_DIR/vendor" exec python3 -m app.cli "$@"
+APP_DIR="$APP_DIR"
+cd "\$APP_DIR" || exit 1
+PYTHONPATH="\$APP_DIR/vendor" exec "$PYTHON_BIN" -m app.cli "\$@"
 EOF
 chmod 755 "$APP_DIR/bin/lmonitorserver-cli"
 
@@ -163,7 +220,7 @@ ADMIN_PASS_PRINTED=""
 if [ "$UPGRADE" -eq 1 ]; then
   info "升级模式：跳过管理员创建（沿用现有账号）"
 else
-  USER_EXISTS="$(python3 - "$APP_DIR/data/lmonitorserver.db" "$ADMIN_USER" <<'PY'
+  USER_EXISTS="$("$PYTHON_BIN" - "$APP_DIR/data/lmonitorserver.db" "$ADMIN_USER" <<'PY'
 import sqlite3, sys
 try:
     conn = sqlite3.connect(sys.argv[1])
@@ -195,7 +252,7 @@ CERT="/etc/lmonitorserver/ssl/lmonitorserver.crt"
 KEY="/etc/lmonitorserver/ssl/lmonitorserver.key"
 if [ ! -f "$CERT" ] || [ ! -f "$KEY" ]; then
   info "生成自签证书（SAN 含 $IP 与主机名）..."
-  PYTHONPATH="$APP_DIR/vendor" python3 "$APP_DIR/tools/gen_cert.py" \
+  PYTHONPATH="$APP_DIR/vendor" "$PYTHON_BIN" "$APP_DIR/tools/gen_cert.py" \
     --ip "$IP" --hostname "$(hostname)" --out "$CERT" --key "$KEY" \
     || die "证书生成失败"
   chown root:"$SERVICE_USER" "$KEY"
@@ -246,7 +303,7 @@ Environment=LMONITORSERVER_BACKUP_DIR=$APP_DIR/backup
 Environment=LMONITORSERVER_JOBS_LOG=$APP_DIR/logs/jobs.log
 Environment=LMONITORSERVER_PUBLIC_BASE=$PUBLIC_BASE
 $ENV_EXTRA
-ExecStart=/usr/bin/env python3 -m uvicorn app.main:app $UVICORN_ARGS
+ExecStart=$PYTHON_BIN -m uvicorn app.main:app $UVICORN_ARGS
 Restart=always
 RestartSec=3
 NoNewPrivileges=true
@@ -266,14 +323,25 @@ if [ "$MODE" = "nginx" ]; then
   if [ -f "$NGINX_CONF" ] && [ "$UPGRADE" -eq 0 ]; then
     cp -a "$NGINX_CONF" "$APP_DIR/backup/nginx.conf.orig.$(date +%Y%m%d-%H%M%S)"
   fi
-  info "写入 nginx 站点（HTTP→HTTPS，反代 127.0.0.1:$APP_PORT）..."
+  # OpenEuler 默认 nginx 用户为 nginx；Ubuntu/Debian 为 www-data
+  NGINX_USER="root"
+  if id -u www-data >/dev/null 2>&1; then
+    NGINX_USER="www-data"
+  elif id -u nginx >/dev/null 2>&1; then
+    NGINX_USER="nginx"
+  fi
+  NGINX_MODULES_INCLUDE=""
+  if [ -d /usr/share/nginx/modules ] && ls /usr/share/nginx/modules/*.conf >/dev/null 2>&1; then
+    NGINX_MODULES_INCLUDE="include /usr/share/nginx/modules/*.conf;"
+  fi
+  info "写入 nginx 站点（HTTP→HTTPS，反代 127.0.0.1:$APP_PORT，运行用户 $NGINX_USER）..."
   cat > "$NGINX_CONF" <<EOF
-user nginx;
+user $NGINX_USER;
 worker_processes auto;
 error_log /var/log/nginx/error.log notice;
 pid /run/nginx.pid;
 
-include /usr/share/nginx/modules/*.conf;
+$NGINX_MODULES_INCLUDE
 
 events { worker_connections 1024; }
 
@@ -357,10 +425,15 @@ fi
 # ---------------------------------------------------------------- 10) 防火墙
 if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
   firewall-cmd --permanent --add-port="${HTTPS_PORT}/tcp" >/dev/null 2>&1 || true
-  [ "$MODE" = "direct" ] && firewall-cmd --permanent --add-port=80/tcp >/dev/null 2>&1 || true
+  [ "$HTTPS_PORT" != "80" ] && firewall-cmd --permanent --add-port=80/tcp >/dev/null 2>&1 || true
   command -v nginx >/dev/null 2>&1 && firewall-cmd --permanent --add-service=https >/dev/null 2>&1 || true
   firewall-cmd --reload >/dev/null 2>&1 || true
-  info "防火墙已放行 ${HTTPS_PORT}/tcp$( [ "$MODE" = direct ] && echo ' 与 80/tcp' )"
+  info "firewalld 已放行 ${HTTPS_PORT}/tcp$( [ "$HTTPS_PORT" != 80 ] && echo ' 与 80/tcp' )"
+fi
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep "^Status: active" >/dev/null 2>&1; then
+  ufw allow "${HTTPS_PORT}/tcp" >/dev/null 2>&1 || true
+  [ "$HTTPS_PORT" != "80" ] && ufw allow 80/tcp >/dev/null 2>&1 || true
+  info "ufw 已放行 ${HTTPS_PORT}/tcp$( [ "$HTTPS_PORT" != 80 ] && echo ' 与 80/tcp' )"
 fi
 
 # ---------------------------------------------------------------- 11) 启动与自检
@@ -370,7 +443,7 @@ systemctl restart "$SERVICE_NAME"
 sleep 3
 
 systemctl is-active --quiet "$SERVICE_NAME" || die "服务启动失败，请查看：journalctl -u $SERVICE_NAME -n 50"
-HEALTH="$(python3 - "$HTTPS_PORT" <<'PY'
+HEALTH="$("$PYTHON_BIN" - "$HTTPS_PORT" <<'PY'
 import ssl, sys, urllib.request
 ctx = ssl._create_unverified_context()
 try:

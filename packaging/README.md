@@ -1,10 +1,10 @@
 # LMonitorServer 多服务器监控系统 —— 完全离线安装包
 
-版本：0.0.9　冻结版本日期：2026-12-17 22:36:16 +0800　目标平台：OpenEuler（x86_64 / aarch64）
+版本：0.0.9　冻结版本日期：2026-12-17 22:36:16 +0800　目标平台：OpenEuler / Ubuntu（x86_64 / aarch64）
 
-> **完全离线**：Python 依赖以 wheel 内置，安装时直接解包到 `/opt/lmonitorserver/vendor`（不调用 pip、不联网）；
+> **完全离线**：Python 依赖以多版本 wheel 内置，安装时按当前 Python ABI 筛选并直接解包到 `/opt/lmonitorserver/vendor`（不调用 pip、不联网）；
 > 证书用内置 `cryptography` 生成（不依赖 openssl 命令）。
-> **全新 OpenEuler 24.03 LTS（默认 Python 3.11，含 sqlite3）可开箱即用**；无需预装 nginx / pip / venv / sudo（脚本优先使用系统自带 `runuser`）；其他 Python 版本需按 §11 补充对应原生 wheel。
+> **全新 OpenEuler 24.03 LTS（默认 Python 3.11）与 Ubuntu 24.04 LTS（默认 Python 3.12）可开箱即用**；包内同时提供 cp311/cp312/cp313/cp314 原生 wheel，无需预装 nginx / pip / venv / sudo（脚本优先使用系统自带 `runuser`）；nginx 配置自动适配 OpenEuler（nginx 用户）与 Ubuntu（www-data），防火墙自动适配 firewalld 与 ufw。
 
 ---
 
@@ -13,7 +13,7 @@
 ### 0.1 必须操作说明
 
 1. **校验交付包**：解压前核对校验和：`sha256sum -c lmonitorserver-0.0.9-offline.tar.gz.sha256`。
-2. **确认环境**：全新 OpenEuler 24.03 LTS 自带 `python3`（3.11，含 sqlite3 模块）即可，以 root 执行安装；确认 443（及直连模式下的 80）端口空闲：`ss -lntp | grep -E ':(80|443)\b'`；启用 firewalld 时安装脚本会自动放行（也可手工 `firewall-cmd --permanent --add-service=https --add-service=http && firewall-cmd --reload`）。
+2. **确认环境**：OpenEuler 24.03 LTS（自带 `python3` 3.11）或 Ubuntu 24.04 LTS 及以上（自带 `python3` 3.12/3.13/3.14），均需含 sqlite3/ssl 模块，以 root 执行安装；确认 443（及直连模式下的 80）端口空闲：`ss -lntp | grep -E ':(80|443)\b'`；启用 firewalld 时安装脚本会自动放行（也可手工 `firewall-cmd --permanent --add-service=https --add-service=http && firewall-cmd --reload`）；Ubuntu 启用 ufw 时安装脚本会自动放行 443/80（也可手工 `sudo ufw allow 443/tcp && sudo ufw allow 80/tcp`）。
 3. **`--ip` 必须是探针可达地址**（对外 IP 或域名）：决定证书 SAN、探针安装命令与 `LMONITORSERVER_PUBLIC_BASE`；更换地址/域名见 §4.2（需重签证书并更新探针地址）。
 4. **安装后必须验证**：`sudo systemctl status lmonitorserver` 为 `active`；`curl -sk https://127.0.0.1/api/health` 返回 200；浏览器打开 `https://<IP>/` 与 `https://<IP>/overview`；新增服务器并按安装命令部署探针后确认看板在线。
 5. **管理员密码**：首次安装随机密码只打印一次，请立即记录并妥善保管；忘记/需修改时执行 `sudo /opt/lmonitorserver/bin/lmonitorserver-cli set-password --username admin --password '新密码'`。
@@ -73,8 +73,8 @@ lmonitorserver-0.0.9-offline/
 ├── deploy/                 # systemd / nginx 参考配置
 ├── docs/                   # 项目文档
 └── wheels/
-    ├── aarch64/            # ARM64 依赖（23 个 wheel）
-    └── x86_64/             # x86 依赖（23 个 wheel）
+    ├── aarch64/            # ARM64 依赖（41 个 wheel，含 cp311-cp314 多版本）
+    └── x86_64/             # x86 依赖（41 个 wheel，含 cp311-cp314 多版本）
 ```
 
 ---
@@ -83,11 +83,11 @@ lmonitorserver-0.0.9-offline/
 
 | 项 | 要求 | 说明 |
 |---|---|---|
-| 操作系统 | OpenEuler 20.03 / 22.03 / 24.03 | x86_64 或 aarch64 |
-| Python | **3.11（OpenEuler 24.03 LTS 默认，且含 sqlite3 模块）** | 随包 cp311/abi3 wheel 开箱即用；Python 3.9/3.10/3.12/3.13 需按 §11 补充对应原生 wheel；安装脚本会自检 |
-| 权限 | root | 需要创建用户、写 systemd 与 443 端口 |
-| nginx | **可选** | 有则自动用反代模式；没有则应用自身监听 443（TLS 直连） |
-| 端口 | 443（必需）、80（跳转，可选） | 直连模式下两者都由应用监听 |
+| 操作系统 | OpenEuler 24.03 LTS / Ubuntu 24.04 LTS 及以上（x86_64 或 aarch64；需 systemd） | OpenEuler 22.03 若自带 Python 3.9/3.10 需先升级 Python 或改用 Docker 交付包 |
+| Python | **3.11–3.14（OpenEuler 24.03 默认 3.11；Ubuntu 24.04 默认 3.12）**，含 sqlite3 与 ssl 模块 | 随包 cp311/cp312/cp313/cp314 + abi3 wheel 开箱即用，安装脚本按 ABI 自动筛选并自检；Ubuntu 22.04 默认 3.10 请先安装 python3.11+ 或改用 Docker 交付包 |
+| 权限 | root（`sudo`） | 需要创建用户、写 systemd 与 443 端口 |
+| nginx | **可选** | 有则自动用反代模式（OpenEuler 用 `nginx` 用户、Ubuntu 用 `www-data`）；没有则应用自身监听 443（TLS 直连） |
+| 端口 | 443（必需）、80（跳转，可选） | 直连模式下两者都由应用监听；防火墙自动适配 firewalld / ufw |
 | 磁盘 | 约 300 MB（代码 + vendor） | 数据另计 |
 
 > 不需要：pip、venv、openssl、sqlite3 命令行、外网访问。
@@ -312,17 +312,20 @@ sudo userdel lmonitorserver
 ## 11. 离线依赖说明
 
 - `requirements.txt`：`fastapi==0.167.0`、`uvicorn[standard]==0.56.0`、`cryptography==42.0.8`
-- `wheels/<arch>/` 共 23 个 wheel，含原生包：`pydantic-core`、`uvloop`、`httptools`、`watchfiles`、`websockets`、`cffi`、`cryptography`
-- 安装方式：`python3 -m zipfile -e` 逐个解包到 `vendor/`，**不调用 pip、不联网**
-- 兼容性：wheel 为 `manylinux_2_17/2_28`（glibc ≥ 2.28）与 `cp311` 原生扩展
-  - OpenEuler 24.03（Python 3.11）：开箱即用
-  - 若目标机 Python 是 3.9/3.10/3.12，需补对应 abi 的原生 wheel（在联网机器执行）：
+- `wheels/<arch>/` 共 41 个 wheel（x86_64 / aarch64 各一份），含原生包：`pydantic-core`、`uvloop`、`httptools`、`watchfiles`、`websockets`、`cffi`、`cryptography`、`pyyaml`
+- 安装方式：按当前 Python ABI 筛选出 23 个匹配 wheel，用 `python3 -m zipfile -e` 逐个解包到 `vendor/`，**不调用 pip、不联网**
+- 兼容性：wheel 为 `manylinux_2_17/2_28`（glibc ≥ 2.28）并覆盖 `cp311`/`cp312`/`cp313`/`cp314` 原生扩展 + `abi3`/`py3-none-any`
+  - OpenEuler 24.03 LTS（Python 3.11）：开箱即用
+  - Ubuntu 24.04 LTS（Python 3.12）及后续版本（3.13/3.14）：开箱即用
+  - 项目依赖 `fastapi==0.167.0` / `uvicorn==0.56.0` 要求 Python ≥ 3.11；Ubuntu 22.04（Python 3.10）需先安装 python3.11+ 或使用 Docker 交付包
+  - 如未来需要其他 Python 版本，可补对应 abi 的原生 wheel（在联网机器执行）：
 
 ```bash
-pip download -d wheels/x86_64 -r requirements.txt \
-  --only-binary=:all: --platform manylinux2014_x86_64 \
-  --python-version 39 --implementation cp --abi cp39
-# aarch64 把 platform 改为 manylinux2014_aarch64，abi 改为 cp39/cp310/cp312
+pip download -d wheels/x86_64 --no-deps --only-binary=:all: \
+  --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 \
+  --python-version 315 --implementation cp --abi cp315 \
+  cffi==2.1.1 httptools==0.9.0 pydantic-core==2.50.5 pyyaml==6.0.4 uvloop==0.24.0 websockets==17.4
+# aarch64 把 platform 改为 manylinux2014_aarch64 等对应标签
 ```
 
 ---
