@@ -49,6 +49,8 @@ import urllib.request
 
 PROBE_NAME = "lmonitorserver-probe-macos"
 VERSION = "1.0"
+# 探针版本（v2.0 可选上报字段 probe_version）
+PROBE_VERSION = "2.0.0"
 DEFAULT_CONF = "/etc/lmonitorserver-probe.conf"
 DEFAULT_INTERVAL = 5
 INGEST_PATH = "/api/ingest"
@@ -643,6 +645,7 @@ def build_payload(static, prev, cur, meminfo, load, uptime, procs, ips, cpu_perc
         },
         "procs": procs,
         "connections": collect_connections(ips),
+        "probe_version": PROBE_VERSION,
     }
 
 

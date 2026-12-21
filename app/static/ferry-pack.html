@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LMonitorServer - 外网快照打包</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230b1526'/%3E%3Cpath%20d='M6%2022l6-8%204%204%203-5%207%209'%20fill='none'%20stroke='%2338dbe8'%20stroke-width='2.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/v2.css?v=20261221a">
+</head>
+<body data-page="pack">
+  <div class="bar">
+    <b class="brand">LMonitorServer</b><span class="crumb">/</span><span class="page">外网快照打包</span>
+    <span class="tag sitetag">外网</span>
+    <span class="sp"></span>
+    <span class="who faint"></span>
+  </div>
+
+  <div class="wrap">
+    <div class="kpis" style="--n:6">
+      <div class="kpi info"><div class="ico">◈</div><div class="kbox"><div class="kl">站点</div><div class="kv" id="kSite">—</div><div class="ks" id="kSiteName">—</div></div></div>
+      <div class="kpi"><div class="ico">#</div><div class="kbox"><div class="kl">当前包序号</div><div class="kv" id="kSeq">—</div><div class="ks">全局递增 · 站点内唯一</div></div></div>
+      <div class="kpi ok"><div class="ico">✓</div><div class="kbox"><div class="kl">上次打包</div><div class="kv" id="kLast">—</div><div class="ks" id="kLastSub">—</div></div></div>
+      <div class="kpi info"><div class="ico">⏱</div><div class="kbox"><div class="kl">下次打包</div><div class="kv" id="kNext">—</div><div class="ks" id="kNextSub">—</div></div></div>
+      <div class="kpi mute"><div class="ico">▤</div><div class="kbox"><div class="kl">保留策略</div><div class="kv" id="kRetain">—</div><div class="ks" id="kRetainSub">—</div></div></div>
+      <div class="kpi warn"><div class="ico">⛨</div><div class="kbox"><div class="kl">签名密钥</div><div class="kv" id="kKey" style="font-size:12px">—</div><div class="ks" id="kKeySub">—</div></div></div>
+    </div>
+
+    <div class="grid2">
+      <section class="panel">
+        <div class="ph"><span>打包配置</span><span class="hint">外网侧只生成包；包生成后需人工拷贝到内网导入</span></div>
+        <div class="scroll" style="flex:1;min-height:0;padding-right:3px">
+          <div class="formgrid">
+            <div class="field">
+              <label>站点标识 <span class="faint">（保存后不可修改）</span></label>
+              <input class="input mono" id="fSiteKey" readonly placeholder="未配置">
+              <div class="tip">用于包命名、去重与内网分组，建议使用“区域-用途”格式。</div>
+            </div>
+            <div class="field">
+              <label>站点名称</label>
+              <input class="input" id="fSiteName" maxlength="64" placeholder="展示名">
+              <div class="tip">展示在内网看板的分组头与导入记录中。</div>
+            </div>
+
+            <div class="field full">
+              <label>打包频率</label>
+              <div class="row" style="gap:10px;flex-wrap:wrap">
+                <div class="seg" id="segFreq">
+                  <button type="button" data-freq="hour">每小时</button>
+                  <button type="button" data-freq="day">每天</button>
+                  <button type="button" data-freq="off">关闭自动打包</button>
+                </div>
+                <span class="row" id="freqHour" style="gap:5px" hidden>
+                  <span class="muted" style="font-size:10.5px">每小时第</span>
+                  <input class="input mono" id="fMinute" value="0" style="width:52px;text-align:center">
+                  <span class="muted" style="font-size:10.5px">分</span>
+                </span>
+                <span class="row" id="freqDay" hidden style="gap:5px">
+                  <span class="muted" style="font-size:10.5px">每天</span>
+                  <input class="input mono" id="fHour" value="02" style="width:46px;text-align:center">
+                  <span class="muted" style="font-size:10.5px">时</span>
+                  <input class="input mono" id="fDayMinute" value="00" style="width:46px;text-align:center">
+                  <span class="muted" style="font-size:10.5px">分执行</span>
+                </span>
+                <span class="faint" style="font-size:9.5px">默认每小时第 0 分；关闭后仅支持手动“立即打包”。</span>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>保留策略</label>
+              <div class="row" style="gap:7px">
+                <div class="seg" id="segRetain">
+                  <button type="button" data-retain="count">按数量</button>
+                  <button type="button" data-retain="days">按天数</button>
+                </div>
+                <input class="input mono" id="fRetain" value="30" style="width:58px;text-align:center">
+                <span class="muted" id="retainUnit" style="font-size:10.5px">个包</span>
+              </div>
+              <div class="tip">数量或天数二者取先到；超出后自动删除最旧包文件，包元数据保留。</div>
+            </div>
+            <div class="field">
+              <label>数据窗口</label>
+              <select class="input" id="fWindow">
+                <option value="24h">最近 24 小时（推荐，趋势更完整）</option>
+                <option value="1p">最近 1 个打包周期</option>
+              </select>
+              <div class="tip">窗口内按周期取均值/最大值/最新值，不搬运 5 秒原始点。</div>
+            </div>
+
+            <div class="field full">
+              <label>包内容</label>
+              <div class="row" style="flex-wrap:wrap;gap:8px 18px;padding:7px 9px;border:1px solid rgba(255,255,255,.09);border-radius:8px;background:rgba(0,0,0,.16)">
+                <label class="chk"><input type="checkbox" checked disabled> 服务器清单 <span class="tip">必选</span></label>
+                <label class="chk"><input type="checkbox" checked disabled> 在线状态 <span class="tip">必选</span></label>
+                <label class="chk"><input type="checkbox" checked disabled> 关键指标汇总 <span class="tip">CPU/内存/上下行/负载/运行时长</span></label>
+                <label class="chk"><input type="checkbox" id="cTop5"> Top5 进程 <span class="tip">增加体积与信息暴露面</span></label>
+                <label class="chk"><input type="checkbox" id="cConns"> 连接关系/端口 <span class="tip">敏感，默认关闭</span></label>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>签名密钥</label>
+              <div class="row" style="padding:6px 8px;border:1px solid rgba(255,255,255,.09);border-radius:8px;background:rgba(0,0,0,.16)">
+                <span class="badge info" id="keyAlg">—</span>
+                <div style="min-width:0">
+                  <div class="mono" style="font-size:10.5px;color:#c4d3e7" id="keyId">未配置签名密钥</div>
+                  <div class="faint mono" style="font-size:9px" id="keyFpr">—</div>
+                </div>
+                <span class="sp"></span>
+                <button class="btn mini ghost" id="btnExportKey" type="button" disabled>导出公钥</button>
+              </div>
+              <div class="tip">私钥只存外网本地（0600），页面永不显示；轮换后旧公钥在内网保留 30 天。</div>
+            </div>
+            <div class="field">
+              <label>包大小上限</label>
+              <div class="row">
+                <input class="input mono" id="fMaxMb" value="32" style="width:64px;text-align:center">
+                <span class="muted" style="font-size:10.5px">MB</span>
+                <span class="faint" style="font-size:9.5px">超过时打包失败并告警</span>
+              </div>
+              <div class="tip">上限同时作用于内网上传校验（默认 32 MB）。</div>
+            </div>
+          </div>
+
+          <div class="note-box" style="margin-top:9px">
+            <b>交付路径：</b>包写入服务端 <span class="mono">data/ferry/outbox/</span>，管理员拷贝到内网后，在内网“数据导入”页上传。外网侧不提供导入入口，内网侧不提供打包入口。
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+            <div class="panel" style="padding:7px 9px;background:rgba(0,0,0,.14)">
+              <div class="ph" style="padding-bottom:4px"><span style="font-size:10.5px;color:var(--mut);font-weight:500">包存储</span><span class="hint">服务端 outbox</span></div>
+              <div class="kvlist" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+                <div class="kv"><span class="k">包数量</span><span class="v mono" id="pkgCount">—</span></div>
+                <div class="kv"><span class="k">占用</span><span class="v mono" id="outboxBytes">—</span></div>
+                <div class="kv"><span class="k">最近序号</span><span class="v mono" id="pkgSeq">—</span></div>
+                <div class="kv"><span class="k">最近打包</span><span class="v mono" id="pkgLast">—</span></div>
+              </div>
+            </div>
+            <div class="panel" style="padding:7px 9px;background:rgba(0,0,0,.14)">
+              <div class="ph" style="padding-bottom:4px"><span style="font-size:10.5px;color:var(--mut);font-weight:500">调度与介质</span><span class="hint">物理隔离</span></div>
+              <div class="steps" style="font-size:9.3px" id="schedSteps">
+                <div class="step"><span class="sdot">·</span><span class="st">读取打包配置…</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="row" style="flex:0 0 auto;padding-top:8px;border-top:1px solid rgba(255,255,255,.07);margin-top:7px">
+          <span class="faint" style="font-size:9.5px" id="saveHint">修改配置后需保存才生效；保存不会触发立即打包。</span>
+          <span class="sp"></span>
+          <button class="btn ghost" id="btnReset" type="button">重置</button>
+          <button class="btn" id="btnSave" type="button">保存配置</button>
+          <button class="btn primary" id="btnPack" type="button">立即打包</button>
+        </div>
+      </section>
+
+      <div class="splitv">
+        <section class="panel">
+          <div class="ph"><span id="pkgListTitle">最近生成的包</span><span class="hint" id="pkgListHint">状态：待摆渡 / 已导出 / 已过期 / 失败</span></div>
+          <div class="tblwrap">
+            <table class="dt">
+              <colgroup><col style="width:38%"><col style="width:9%"><col style="width:15%"><col style="width:11%"><col style="width:11%"><col style="width:16%"></colgroup>
+              <thead><tr><th>包名</th><th>序号</th><th>快照时间</th><th>大小</th><th>服务器</th><th>状态</th></tr></thead>
+              <tbody id="pkgRows"><tr><td colspan="6"><div class="emptylist">正在读取包列表…</div></td></tr></tbody>
+            </table>
+          </div>
+          <div class="note-box bad" id="pkgErr" hidden style="margin-top:7px;padding:5px 7px;font-size:9.3px"></div>
+        </section>
+
+        <section class="panel">
+          <div class="ph"><span>包体积趋势</span><span class="hint">最近 12 个包 · KB</span></div>
+          <div class="chartbox" style="flex:1;min-height:0"><canvas id="sizeChart"></canvas></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div class="mask" id="packMask" hidden data-static="1">
+    <div class="modal mid">
+      <button class="close" type="button" data-close-pack>✕</button>
+      <h3>立即打包</h3>
+      <p class="sub" id="packSub">按当前已保存配置生成快照包；生成后写入 outbox，需人工拷贝到内网导入。</p>
+      <div class="steps" id="packSteps">
+        <div class="step" data-step="0"><span class="sdot">1</span><span class="st"><b>采集窗口数据</b> · 读取服务器清单、状态与指标汇总</span><span class="sx">待执行</span></div>
+        <div class="step" data-step="1"><span class="sdot">2</span><span class="st"><b>生成清单与指标</b> · manifest / servers / metrics</span><span class="sx">待执行</span></div>
+        <div class="step" data-step="2"><span class="sdot">3</span><span class="st"><b>计算摘要并签名</b> · SHA-256 + Ed25519</span><span class="sx">待执行</span></div>
+        <div class="step" data-step="3"><span class="sdot">4</span><span class="st"><b>写入 outbox</b> · 等待人工摆渡</span><span class="sx">待执行</span></div>
+      </div>
+      <div class="note-box" style="margin-top:9px;padding:5px 7px;font-size:9.5px" id="packResult" hidden></div>
+      <div class="acts">
+        <button class="btn ghost" type="button" data-close-pack id="btnPackCancel">取消</button>
+        <button class="btn primary" type="button" id="btnPackDone" disabled>完成</button>
+      </div>
+    </div>
+  </div>
+
+<script src="/assets/v2-common.js?v=20261221c"></script>
+<script src="/assets/ferry-pack.js?v=20261221b"></script>
+</body>
+</html>

@@ -19,6 +19,7 @@ from fastapi import APIRouter, Request
 
 from .auth import require_user
 from .db import get_db, parse_roles
+from .http_util import json_response
 
 router = APIRouter(prefix="/api/overview", tags=["overview"])
 
@@ -37,7 +38,7 @@ def top_procs(request: Request):
         "SELECT id, name, ip, type, key_hash, last_seen FROM servers ORDER BY id"
     ).fetchall()
 
-    items = []
+    online = []
     for r in rows:
         if r["type"] in NOT_INSTRUMENTED_TYPES:
             continue
@@ -45,6 +46,13 @@ def top_procs(request: Request):
             continue
         if r["last_seen"] is None or now - r["last_seen"] > ONLINE_WINDOW_S:
             continue
+        online.append(r)
+
+    # 逐台取「最新一批 Top5」：procs_raw 主键 (server_id, ts, pid) 可让 MAX(ts) 与明细
+    # 都走索引定位（各 0.01ms 级）；实测改成多机一次性 IN + 相关子查询会退化为
+    # 全表相关扫描（414k 行 × 子查询，148ms），故保留逐台查询。
+    items = []
+    for r in online:
         latest = db.execute(
             "SELECT MAX(ts) AS t FROM procs_raw WHERE server_id = ?", (r["id"],)
         ).fetchone()["t"]
@@ -64,7 +72,8 @@ def top_procs(request: Request):
             "ip": r["ip"],
             "procs": procs,
         })
-    return {"ts": now, "items": items}
+    return json_response({"ts": now, "items": items})
+
 
 
 def _server_status(row, now):
@@ -104,21 +113,22 @@ def links(request: Request):
             online_ids.add(r["id"])
 
     edges = {}
-    for r in rows:
-        if r["id"] not in online_ids:
-            continue
+    if online_ids:
+        marks = ",".join("?" * len(online_ids))
         conn_rows = db.execute(
-            "SELECT peer_ip, direction, connections, ports FROM conns WHERE server_id = ?",
-            (r["id"],),
+            "SELECT server_id, peer_ip, direction, connections, ports FROM conns "
+            "WHERE server_id IN (%s)" % marks, sorted(online_ids),
         ).fetchall()
+        ip_by_id = {r["id"]: r["ip"] for r in rows}
         for c in conn_rows:
+            server_ip = ip_by_id.get(c["server_id"]) or ""
             peer = c["peer_ip"]
-            if not peer or peer == r["ip"]:
+            if not peer or peer == server_ip:
                 continue
             if c["direction"] == "out":
-                src, dst, kind = r["ip"], peer, "forward"
+                src, dst, kind = server_ip, peer, "forward"
             else:
-                src, dst, kind = peer, r["ip"], "reverse"
+                src, dst, kind = peer, server_ip, "reverse"
             e = edges.setdefault((src, dst), {"forward": 0, "reverse": 0, "ports": []})
             e[kind] += int(c["connections"] or 0)
             if c["ports"]:
@@ -176,10 +186,11 @@ def links(request: Request):
     peer_nodes.sort(key=lambda n: (-n.get("connections", 0), n["ip"]))
     node_list.extend(peer_nodes)
 
-    return {
+    return json_response({
         "ts": now,
         "nodes": node_list,
         "edges": out_edges,
         "peer_limit": MAX_PEERS,
         "hidden_peers": len(hidden),
-    }
+    })
+

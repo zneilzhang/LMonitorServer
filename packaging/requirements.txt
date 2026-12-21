@@ -1,3 +1,18 @@
 fastapi==0.167.0
 uvicorn[standard]==0.56.0
 cryptography==42.0.8
+# v2.0 摆渡导入：multipart/form-data 解析（Starlette 依赖）
+python-multipart==0.0.20
+# v2.0 Web SSH：SSH 客户端（bcrypt/pynacl 为其可选依赖，一并内置避免导入告警）
+paramiko==3.5.1
+bcrypt==4.2.1
+pynacl==1.5.0
+# v2.0 Windows 探针远程管理：PowerShell Remoting（WinRM）
+pywinrm==0.5.0
+requests==2.32.5
+requests-ntlm==1.3.0
+pyspnego==0.12.0
+xmltodict==1.0.2
+urllib3==2.5.0
+certifi==2026.11.20
+charset-normalizer==3.4.7

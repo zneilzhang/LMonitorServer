@@ -187,6 +187,10 @@ done
 chmod -R a+rX "$APP_DIR/vendor"
 PYTHONPATH="$APP_DIR/vendor" "$PYTHON_BIN" -c "import fastapi, uvicorn, cryptography" \
   || die "依赖自检失败：vendor 不完整或 Python 版本不匹配"
+# v2.0 可选能力：SSH（Web SSH / Linux 探针下发）与 WinRM（Windows 探针下发）
+if ! PYTHONPATH="$APP_DIR/vendor" "$PYTHON_BIN" -c "import paramiko, winrm" >/dev/null 2>&1; then
+  warn "未找到 paramiko/pywinrm，Web SSH 与 Windows 探针远程管理将不可用；请确认 wheels 含对应架构的 v2.0 依赖"
+fi
 
 # ---------------------------------------------------------------- 4) 代码与探针
 info "复制应用代码、探针与工具..."
@@ -275,12 +279,15 @@ info "部署模式：$MODE（$( [ "$MODE" = nginx ] && echo 'nginx 反代' || ec
 if [ "$MODE" = "nginx" ]; then
   UVICORN_ARGS="--host 127.0.0.1 --port $APP_PORT --proxy-headers --forwarded-allow-ips=127.0.0.1"
   CAP_LINES=""
-  ENV_EXTRA=""
+  # 反代固定只信任本机 nginx，审计/限流才采信 X-Real-IP（红队 r2 / N-09）
+  ENV_EXTRA="Environment=LMONITORSERVER_TRUST_PROXY=1
+Environment=LMONITORSERVER_TRUSTED_PROXIES=127.0.0.1/32,::1/128"
 else
   UVICORN_ARGS="--host 0.0.0.0 --port $HTTPS_PORT --ssl-keyfile $KEY --ssl-certfile $CERT --proxy-headers"
   CAP_LINES=$'AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE'
   ENV_EXTRA="Environment=LMONITORSERVER_HTTP_REDIRECT_PORT=80
-Environment=LMONITORSERVER_PUBLIC_HTTPS_PORT=$HTTPS_PORT"
+Environment=LMONITORSERVER_PUBLIC_HTTPS_PORT=$HTTPS_PORT
+Environment=LMONITORSERVER_TRUST_PROXY=0"
 fi
 
 info "写入 systemd 单元 $SERVICE_NAME.service..."
@@ -302,6 +309,9 @@ Environment=LMONITORSERVER_PROBES=$APP_DIR/probes
 Environment=LMONITORSERVER_BACKUP_DIR=$APP_DIR/backup
 Environment=LMONITORSERVER_JOBS_LOG=$APP_DIR/logs/jobs.log
 Environment=LMONITORSERVER_PUBLIC_BASE=$PUBLIC_BASE
+# 安全默认值（红队 r2 部署清单强制项）：WinRM 校验证书 + 禁用 5985 明文
+Environment=LMONITORSERVER_WINRM_TLS=validate
+Environment=LMONITORSERVER_WINRM_HTTPS_ONLY=1
 $ENV_EXTRA
 ExecStart=$PYTHON_BIN -m uvicorn app.main:app $UVICORN_ARGS
 Restart=always
@@ -362,7 +372,8 @@ http {
     gzip_comp_level 5;
     gzip_types text/plain text/css application/javascript application/json image/svg+xml;
 
-    limit_req_zone \$binary_remote_addr zone=ingest:10m rate=30r/s;
+    # 按探针密钥分桶：反代后所有探针同源 IP 时不再全站共享一个限流桶
+    limit_req_zone \$http_x_probe_key zone=ingest:10m rate=30r/s;
 
     server {
         listen 80 default_server;
@@ -400,6 +411,7 @@ http {
 
         location = /api/ingest {
             limit_req zone=ingest burst=60 nodelay;
+            limit_req_status 429;
             proxy_pass http://127.0.0.1:$APP_PORT;
         }
 
@@ -468,14 +480,22 @@ LMonitorServer 离线安装完成（模式：$MODE）
 
 目录       : $APP_DIR（app / probes / vendor / data / logs / backup / bin）
 数据库     : $APP_DIR/data/lmonitorserver.db
-命令行工具 : $APP_DIR/bin/lmonitorserver-cli（init-db / create-admin / set-password）
+命令行工具 : $APP_DIR/bin/lmonitorserver-cli（init-db / create-admin / set-password / reset-site-seq）
 服务单元   : $SERVICE_NAME.service（systemd，已开机自启）
 日志       : journalctl -u $SERVICE_NAME -f   任务日志：$APP_DIR/logs/jobs.log
 证书       : $CERT（自签，SAN 含 $IP）
 
+安全默认值 : WINRM_TLS=validate / WINRM_HTTPS_ONLY=1（Windows 自签证书须把 CA 配到
+             服务端 vendor/certifi/cacert.pem 或 REQUESTS_CA_BUNDLE，见 docs/deploy.md §8.1；
+             确需放宽才改 systemd 单元，属已记录风险）
+             TRUST_PROXY=$( [ "$MODE" = nginx ] && echo '1（仅信任 127.0.0.1/32）' || echo '0' )
+             nginx 上报限流按 X-Probe-Key 分桶，不再全站共享 30r/s
+
 下一步     : 浏览器打开 $PUBLIC_BASE（自签证书需点「继续访问」）
              →「服务器管理」新增服务器 → 复制安装命令到目标机执行
              → 各类型探针说明见页面右上角「帮助」
+             → 摆渡公钥必须绑定 site_key 后上传；序号异常可用
+               python -m app.cli reset-site-seq --site-key <站点> --latest-seq <序号> --reason <原因>
 
 提示       : 更换 IP/域名后重跑本脚本（或改 systemd 的 LMONITORSERVER_PUBLIC_BASE
              并重生成证书），详见 README 第 4 节。

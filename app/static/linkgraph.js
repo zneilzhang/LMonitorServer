@@ -36,8 +36,28 @@
         'max-width:250px;white-space:nowrap;display:none}',
       '.lg-tip b{color:#e6edf7}.lg-tip .dim{color:#7f93b0}',
       '.lg-tip .fwd{color:#38dbe8}.lg-tip .rev{color:#b98cff}.lg-tip .both{color:#4be08b}',
-      '.lg-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#6f86a4;' +
-        'font-size:10.5px;text-align:center;padding:0 16px;pointer-events:none;background:rgba(5,9,16,.22);line-height:1.7}'
+      '.lg-empty{position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:6;color:#9db4d3;' +
+        'font-size:10px;line-height:1.6;text-align:center;padding:3px 9px;border-radius:6px;' +
+        'background:rgba(10,18,32,.94);border:1px solid rgba(120,160,220,.24);pointer-events:none;' +
+        'max-width:calc(100% - 16px)}',
+      '.lg-empty.block{position:static;left:auto;top:auto;transform:none;max-width:520px;margin:0 auto;' +
+        'padding:5px 10px;background:rgba(12,22,38,.82);border-color:rgba(120,160,220,.3);' +
+        'font-size:9.8px;line-height:1.5;pointer-events:auto}',
+      '.lg-empty.block b{display:block;color:#dfe8f5;font-size:10.5px;font-weight:600;margin-bottom:1px}',
+      '.lg-empty.block span{color:#8fa6c4}',
+      '.lg-list{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;' +
+        'justify-content:center;gap:5px;padding:5px 9px;overflow:auto;' +
+        'scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}',
+      '.lg-list[hidden]{display:none}',
+      '.lg-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;max-width:100%}',
+      '.lg-chip{display:inline-flex;align-items:center;gap:5px;max-width:190px;width:auto;margin:0;padding:1px 7px;' +
+        'border-radius:999px;border:1px solid rgba(255,255,255,.13);background:rgba(255,255,255,.045);' +
+        'color:#c4d3e7;font:inherit;font-size:9.4px;font-weight:400;line-height:1.5;white-space:nowrap;' +
+        'flex:0 0 auto;cursor:pointer}',
+      '.lg-chip:hover{border-color:rgba(79,156,249,.6);color:#e6edf7}',
+      '.lg-chip i{width:6px;height:6px;border-radius:50%;flex:0 0 auto}',
+      '.lg-chip .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.lg-chip .xip{color:#7f93b0;font-size:8.6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
     ].join('');
     var st = document.createElement('style');
     st.id = STYLE_ID;
@@ -82,8 +102,13 @@
     var empty = document.createElement('div');
     empty.className = 'lg-empty';
     empty.hidden = true;
+    // 无链路时用独立的 DOM 区域展示空态 + 节点图例，避免文字压在画布节点标签上
+    var listBox = document.createElement('div');
+    listBox.className = 'lg-list';
+    listBox.hidden = true;
     scroll.appendChild(canvas);
     stage.appendChild(scroll);
+    stage.appendChild(listBox);
     stage.appendChild(tip);
     stage.appendChild(empty);
     wrap.appendChild(bar);
@@ -95,6 +120,7 @@
       data: { nodes: [], edges: [], hidden_peers: 0, peer_limit: 16 },
       filter: 'all',
       selectedIp: null,
+      dataSig: '',
       hover: null,      // { type:'node'|'edge', id }
       layout: { sig: '', pos: {} },
       nodeMap: {},
@@ -163,6 +189,9 @@
       servers.forEach(function (n, i) {
         if (servers.length === 1) {
           pos[n.id] = { x: 0.5, y: 0.42 };
+        } else if (servers.length === 2) {
+          // 两台服务器并排，避免椭圆布局把两者上下叠在画布中线
+          pos[n.id] = { x: i === 0 ? 0.36 : 0.64, y: 0.44 };
         } else {
           var ang = -Math.PI / 2 + i * Math.PI * 2 / servers.length;
           pos[n.id] = { x: 0.5 + 0.30 * Math.cos(ang), y: 0.44 + 0.24 * Math.sin(ang) };
@@ -175,7 +204,7 @@
       });
       var ids = Object.keys(pos), N = ids.length;
       function clampPos(p) {
-        p.x = Math.max(0.06, Math.min(0.94, p.x));
+        p.x = Math.max(0.10, Math.min(0.90, p.x));
         p.y = Math.max(0.14, Math.min(0.76, p.y));
       }
       ids.forEach(function (id) { clampPos(pos[id]); });
@@ -225,8 +254,9 @@
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
       }
-      canvas.style.width = w + 'px';
-      canvas.style.height = h + 'px';
+      var cssW = w + 'px', cssH = h + 'px';
+      if (canvas.style.width !== cssW) canvas.style.width = cssW;
+      if (canvas.style.height !== cssH) canvas.style.height = cssH;
       var ctx = canvas.getContext('2d');
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
@@ -253,6 +283,42 @@
       return t + '…';
     }
 
+    /* 无链路时的节点图例：按服务器 + 外部对端分组渲染为可点击胶囊，替代画布内节点 */
+    function renderNodeList(nodes) {
+      var servers = nodes.filter(function (n) { return n.kind === 'server'; });
+      var peers = nodes.filter(function (n) { return n.kind !== 'server'; });
+      var chips = servers.concat(peers).map(function (n) {
+        var isServer = n.kind === 'server';
+        var color = isServer ? (STATUS_COLORS[n.status] || '#9fb0c9') : '#8fa6c4';
+        var label = isServer ? (n.name || n.ip) : ('外部 ' + n.ip);
+        var sub = isServer ? (n.ip || '') : ((n.connections || 0) + ' 次连接');
+        var tip = isServer
+          ? (label + ' · ' + sub + ' · ' + (STATUS_LABELS[n.status] || n.status || '—'))
+          : (label + ' · 与纳管服务器连接 ' + (n.connections || 0) + ' 次');
+        return '<button type="button" class="lg-chip" data-node="' + esc(n.id) + '"' +
+          ' data-kind="' + esc(n.kind || '') + '"' +
+          (n.server_id != null ? ' data-sid="' + esc(n.server_id) + '"' : '') +
+          ' title="' + esc(tip) + '">' +
+          '<i style="background:' + color + '"></i>' +
+          '<span class="nm">' + esc(label) + '</span>' +
+          '<span class="xip">' + esc(sub) + '</span></button>';
+      }).join('');
+      var holder = document.createElement('div');
+      holder.className = 'lg-chips';
+      holder.innerHTML = chips;
+      listBox.appendChild(holder);
+      Array.prototype.forEach.call(holder.querySelectorAll('.lg-chip'), function (btn) {
+        btn.addEventListener('click', function () {
+          var id = btn.getAttribute('data-node');
+          var sid = btn.getAttribute('data-sid');
+          if (btn.getAttribute('data-kind') !== 'server' || sid == null || !opts.onSelect) return;
+          var node = null;
+          nodes.forEach(function (n) { if (n.id === id) node = n; });
+          opts.onSelect(Number(sid), node);
+        });
+      });
+    }
+
     function draw() {
       state.nodePoints = [];
       state.edgeGeoms = [];
@@ -263,6 +329,35 @@
       if (viewW < 8 || viewH < 8) return;
       var serverN = 0;
       nodes.forEach(function (n) { if (n.kind === 'server') serverN++; });
+
+      // 无节点：画布与图例都让位，只显示独立空态块
+      if (!nodes.length) {
+        canvas.style.display = 'none';
+        empty.hidden = true;
+        listBox.hidden = false;
+        listBox.className = 'lg-list';
+        listBox.innerHTML = '<div class="lg-empty block"><b>暂无服务器节点</b>' +
+          '<span>先在“服务器管理”中登记服务器；探针上报后这里显示节点与链路。</span></div>';
+        meta.textContent = '';
+        meta.title = '';
+        return;
+      }
+      // 有节点但完全没有链路数据：画布不绘制节点，改用图例列表，空态文案独立成块
+      if (!allEdges.length) {
+        canvas.style.display = 'none';
+        empty.hidden = true;
+        listBox.hidden = false;
+        listBox.className = 'lg-list';
+        listBox.innerHTML = '<div class="lg-empty block"><b>暂无连接链路数据</b>' +
+          '<span>探针上报 connections 后自动绘制正/反链；当前窗口内无跨机连接。</span></div>';
+        renderNodeList(nodes);
+        meta.textContent = '节点 ' + nodes.length + ' · 链路 0';
+        meta.title = '已纳管服务器 ' + serverN + ' 台；无链路时点击下方节点可切换详情';
+        return;
+      }
+      canvas.style.display = 'block';
+      listBox.hidden = true;
+      listBox.innerHTML = '';
       var largeMode = (serverN > 6 || nodes.length > 12);
       var layoutMode = 'ellipse', layoutCols = 0;
       var vw = viewW, vh = viewH;
@@ -288,19 +383,11 @@
       var edges = currentEdges();
       var visibleEdgeCount = edges.length;
 
-      if (!nodes.length) {
-        empty.textContent = '暂无服务器节点';
-        empty.hidden = false;
-        meta.textContent = '';
-        return;
-      }
+      // 有链路数据但当前筛选为空：提示以顶部小横幅呈现，不与节点标签重叠
       if (!visibleEdgeCount) {
-        if (state.filter === 'all') {
-          empty.textContent = allEdges.length ? '' : '暂无连接链路数据（探针需升级到 v1.6 并上报 connections）';
-        } else {
-          empty.textContent = '当前筛选下无链路';
-        }
-        empty.hidden = !empty.textContent;
+        empty.className = 'lg-empty';
+        empty.textContent = '当前筛选下无链路，可切回“全部”';
+        empty.hidden = false;
       } else {
         empty.hidden = true;
       }
@@ -389,9 +476,18 @@
         state.edgeGeoms.push({ key: e.source + '>' + e.target, edge: e, samples: samples });
       });
 
-      // 2) 节点
+      // 2) 节点标记：标签单独一轮绘制，便于做碰撞避让
       var nameFont = '600 10px -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif';
       var ipFont = '8.5px "SFMono-Regular", Menlo, Consolas, monospace';
+      var nameMax;
+      if (layoutMode === 'grid') {
+        nameMax = Math.min(128, Math.max(64, iw / Math.max(1, layoutCols) - 16));
+      } else if (layoutMode === 'film') {
+        nameMax = Math.min(104, Math.max(52, (iw * 0.88) / Math.max(1, nodes.length) - 10));
+      } else {
+        nameMax = Math.min(120, Math.max(70, w / 4));
+      }
+      var labelItems = [];
       nodes.forEach(function (n) {
         var np = nodeMap[n.id];
         if (!np) return;
@@ -425,15 +521,6 @@
             ctx.lineWidth = 1.6;
             ctx.stroke();
           }
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          ctx.font = nameFont;
-          ctx.fillStyle = '#e6edf7';
-          var nameMax = layoutMode === 'grid' ? 128 : (layoutMode === 'film' ? 104 : Math.min(120, Math.max(70, w / 4)));
-          ctx.fillText(truncateText(ctx, n.name || n.ip, nameMax), np.x, np.y + np.r + 5);
-          ctx.font = ipFont;
-          ctx.fillStyle = '#7f93b0';
-          ctx.fillText(truncateText(ctx, n.ip, nameMax), np.x, np.y + np.r + 17);
         } else {
           ctx.beginPath();
           ctx.arc(np.x, np.y, np.r, 0, Math.PI * 2);
@@ -442,14 +529,63 @@
           ctx.lineWidth = 1.5;
           ctx.strokeStyle = hoverNodeId === n.id ? '#4f9cf9' : '#8fa6c4';
           ctx.stroke();
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          ctx.font = ipFont;
-          ctx.fillStyle = '#8fa6c4';
-          ctx.fillText(truncateText(ctx, n.ip, 110), np.x, np.y + np.r + 5);
         }
         ctx.restore();
         state.nodePoints.push(np);
+        labelItems.push({ node: n, np: np, dim: dimNode });
+      });
+
+      // 3) 标签：默认在节点下方；与已排标签冲突时翻到上方，仍冲突则保留下方
+      var placed = [];
+      function boxFree(x0, y0, bw, bh) {
+        if (y0 < 2 || y0 + bh > h - 1) return false;
+        for (var i = 0; i < placed.length; i++) {
+          var p = placed[i];
+          if (x0 < p.x1 && x0 + bw > p.x0 && y0 < p.y1 && y0 + bh > p.y0) return false;
+        }
+        return true;
+      }
+      labelItems.forEach(function (item) {
+        var n = item.node, np = item.np;
+        ctx.save();
+        ctx.globalAlpha = item.dim ? 0.35 : 1;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        if (n.kind === 'server') {
+          ctx.font = nameFont;
+          var nameText = truncateText(ctx, n.name || n.ip, nameMax);
+          var nameW = ctx.measureText(nameText).width;
+          ctx.font = ipFont;
+          var ipText = truncateText(ctx, n.ip, nameMax);
+          var ipW = ctx.measureText(ipText).width;
+          var bw = Math.max(nameW, ipW) + 6, bh = 26;
+          // 标签横向夹紧在画布内，避免首尾节点的名字被裁掉
+          var lx = Math.min(Math.max(np.x, bw / 2 + 2), w - bw / 2 - 2);
+          var bx = lx - bw / 2;
+          var below = np.y + np.r + 4;
+          var above = np.y - np.r - 4 - bh;
+          var ly = boxFree(bx, below, bw, bh) ? below : (boxFree(bx, above, bw, bh) ? above : below);
+          ctx.font = nameFont;
+          ctx.fillStyle = '#e6edf7';
+          ctx.fillText(nameText, lx, ly);
+          ctx.font = ipFont;
+          ctx.fillStyle = '#7f93b0';
+          ctx.fillText(ipText, lx, ly + 14);
+          placed.push({ x0: bx, x1: bx + bw, y0: ly, y1: ly + bh });
+        } else {
+          ctx.font = ipFont;
+          var pt = truncateText(ctx, n.ip, Math.min(110, nameMax + 8));
+          var pw = ctx.measureText(pt).width + 6, ph = 13;
+          var plx = Math.min(Math.max(np.x, pw / 2 + 2), w - pw / 2 - 2);
+          var pbx = plx - pw / 2;
+          var pbelow = np.y + np.r + 4;
+          var pabove = np.y - np.r - 4 - ph;
+          var py = boxFree(pbx, pbelow, pw, ph) ? pbelow : (boxFree(pbx, pabove, pw, ph) ? pabove : pbelow);
+          ctx.fillStyle = '#8fa6c4';
+          ctx.fillText(pt, plx, py);
+          placed.push({ x0: pbx, x1: pbx + pw, y0: py, y1: py + ph });
+        }
+        ctx.restore();
       });
 
       var visibleNodes = nodes.length;
@@ -587,6 +723,13 @@
     return {
       setData: function (data) {
         if (!data || !Array.isArray(data.nodes)) return;
+        // 2s 轮询大多时候数据不变：同样内容不重复重绘（力导布局 + 全量画布描边）
+        var sig = data.nodes.map(function (n) { return n.id + ':' + n.status + ':' + n.name; }).join('|') + '#' +
+          (Array.isArray(data.edges) ? data.edges : []).map(function (e) {
+            return e.source + '>' + e.target + ':' + e.forward + ':' + e.reverse;
+          }).join('|') + '|hp:' + (data.hidden_peers || 0) + '/' + (data.peer_limit || 16);
+        if (sig === state.dataSig) return;
+        state.dataSig = sig;
         state.data = {
           nodes: data.nodes,
           edges: Array.isArray(data.edges) ? data.edges : [],

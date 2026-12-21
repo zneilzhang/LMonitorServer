@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LMonitorServer - 服务器管理</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230b1526'/%3E%3Cpath%20d='M6%2022l6-8%204%204%203-5%207%209'%20fill='none'%20stroke='%2338dbe8'%20stroke-width='2.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   * { box-sizing: border-box; }
   body { margin:0; min-height:100vh; background: radial-gradient(1000px 520px at 20% 0%, #1e3a5f 0%, #0b1220 55%, #070b12 100%);
@@ -85,15 +86,24 @@
   .mask { position:fixed; inset:0; background:rgba(4,8,16,.72); backdrop-filter:blur(2px);
           display:flex; align-items:center; justify-content:center; padding:20px; z-index:20; }
   .mask[hidden] { display:none; }
-  .modal { width:520px; max-width:100%; max-height:90vh; overflow:auto;
+  .modal { width:540px; max-width:100%; max-height:90vh; overflow:auto;
            background:#0f1a2b; border:1px solid rgba(255,255,255,.14); border-radius:14px;
            padding:22px 24px; box-shadow:0 24px 60px rgba(0,0,0,.55); }
   .modal.small { width:400px; }
+  .modal.wide { width:600px; }
   .modal h3 { margin:0 0 4px; font-size:16px; font-weight:600; }
   .modal .hint { margin:0 0 16px; color:#8fa6c4; font-size:12px; line-height:1.7; }
   .modal label { display:block; color:#8fa6c4; font-size:12px; margin:12px 0 6px; }
+  .modal label.check { display:inline-flex; align-items:center; gap:6px; margin:8px 0 0; color:#9db4d3; cursor:pointer; }
   .modal input, .modal select, .modal textarea { width:100%; }
   .modal textarea { resize:vertical; line-height:1.6; }
+  .credMeta { display:flex; flex-wrap:wrap; gap:6px 12px; padding:10px 12px;
+              background:rgba(0,0,0,.28); border:1px solid rgba(255,255,255,.1);
+              border-radius:8px; margin-bottom:12px; font-size:12px; }
+  .credMeta .item { color:#9db4d3; }
+  .credMeta .item b { color:#e6edf7; font-weight:500; }
+  .credMeta .badge { margin-left:4px; font-size:11px; padding:1px 7px; }
+  .credForbidden { color:#ffd27d; font-size:12px; margin-top:6px; }
   .count { text-align:right; color:#5d7292; font-size:11px; margin-top:4px; }
   .acts { display:flex; justify-content:flex-end; gap:10px; margin-top:20px; }
   .err { min-height:17px; margin-top:8px; color:#ff7b7b; font-size:12.5px; }
@@ -147,7 +157,7 @@
         <thead>
           <tr>
             <th>名称</th><th>IP</th><th>类型</th><th>功能描述</th>
-            <th>探针状态</th><th>最后上报</th><th>密钥指纹</th><th class="ops">操作</th>
+            <th>探针状态</th><th>最后上报</th><th>密钥指纹</th><th>凭据</th><th class="ops">操作</th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
@@ -232,6 +242,56 @@
     </div>
   </div>
 
+  <!-- 凭据维护 -->
+  <div class="mask" id="credMask" hidden>
+    <div class="modal wide">
+      <h3 id="credTitle">运维凭据</h3>
+      <p class="hint" id="credHint">密码与私钥只在后端密文保存，接口永不回显。测试连接仅验证 TCP+认证，不写入审计。</p>
+
+      <div class="credMeta" id="credMeta">
+        <span class="item">服务器 <b id="credServerName">—</b>（<span id="credServerIp">—</span>）</span>
+        <span class="item">认证 <b id="credAuthLabel">未配置</b></span>
+        <span class="item">状态 <b id="credStatusLabel">—</b></span>
+        <span class="item">最后使用 <b id="credLastLabel">从未</b></span>
+      </div>
+
+      <label>登录用户名 *</label>
+      <input id="credUser" placeholder="如 root / openeuler / Administrator">
+
+      <label>认证方式</label>
+      <select id="credAuth">
+        <option value="password">密码</option>
+        <option value="ssh_key">SSH 私钥</option>
+      </select>
+
+      <div id="credPassBox">
+        <label>登录密码</label>
+        <input id="credPass" type="password" placeholder="PUT 时留空保留旧密码，首次保存必填">
+        <label class="check"><input type="checkbox" id="credShowPass"> 显示密码</label>
+      </div>
+
+      <div id="credSshBox" hidden>
+        <label>SSH 私钥（PEM 格式，含 BEGIN/END 头）</label>
+        <textarea id="credKey" rows="6" placeholder="粘贴 ssh-keygen -t ed25519 或 -t rsa 生成的私钥内容"></textarea>
+        <label>私钥口令（可选，如有）</label>
+        <input id="credKeyPass" type="password" placeholder="无口令留空">
+      </div>
+
+      <label>SSH Host Key（可选，建议填以避免中间人攻击）</label>
+      <textarea id="credHostKey" rows="2" placeholder="host.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA..."></textarea>
+
+      <div class="credForbidden" id="credForbidden" hidden>该服务器类型（Android/鸿蒙）暂不支持远程运维，凭据配置无效。</div>
+      <div class="err" id="credErr"></div>
+
+      <div class="acts">
+        <button class="ghost" id="credTest">测试连接</button>
+        <button class="ghost" id="credDelete">清除凭据</button>
+        <button class="ghost" data-close>取消</button>
+        <button class="primary" id="credSave">保存凭据</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" hidden></div>
 
 <script src="/assets/errorlog.js?v=0.0.9"></script>
@@ -267,14 +327,16 @@
     return fetch(path, opts).then(function (r) {
       if (r.status === 401) {
         location.replace('/login');
-        throw new Error('登录已失效');
+        var err = new Error('登录已失效'); err.status = 401;
+        throw err;
       }
       return r.text().then(function (t) {
         var data = {};
         try { data = t ? JSON.parse(t) : {}; } catch (e) { data = {}; }
         if (!r.ok) {
           var msg = (data && typeof data.detail === 'string') ? data.detail : ('请求失败（HTTP ' + r.status + '）');
-          throw new Error(msg);
+          var err = new Error(msg); err.status = r.status; err.detail = data.detail;
+          throw err;
         }
         return data;
       });
@@ -367,6 +429,17 @@
       tr.appendChild(tdLast);
 
       tr.appendChild(cell(it.key_prefix ? it.key_prefix + '…' : '—', 'fp'));
+
+      var tdCred = document.createElement('td');
+      var credBtn = document.createElement('button');
+      credBtn.className = 'mini';
+      credBtn.textContent = '凭据';
+      credBtn.title = '维护该服务器的 SSH/WinRM 运维凭据';
+      credBtn.dataset.id = String(it.id);
+      credBtn.addEventListener('click', function () { openCredential(it); });
+      tdCred.appendChild(credBtn);
+      tdCred.appendChild(renderCredBadge(it));
+      tr.appendChild(tdCred);
 
       var tdOps = document.createElement('td');
       tdOps.className = 'ops';
@@ -560,6 +633,214 @@
     }).then(function () { busy = false; });
   }
 
+  /* ---------- 凭据徽章（表格列） ---------- */
+  function renderCredBadge(it) {
+    var b = document.createElement('span');
+    b.className = 'badge not_instrumented';
+    b.style.marginLeft = '6px';
+    if (!it.credential_configured) {
+      b.className = 'badge no_key';
+      b.textContent = '未配置';
+      b.title = '未保存运维凭据';
+    } else if (it.credential_auth_type === 'ssh_key') {
+      b.className = 'badge online';
+      b.textContent = 'SSH Key';
+      b.title = '已配置 SSH 私钥，用户名 ' + (it.credential_username || '—');
+    } else {
+      b.className = 'badge online';
+      b.textContent = '已配置';
+      b.title = '已配置密码凭据，用户名 ' + (it.credential_username || '—');
+    }
+    return b;
+  }
+
+  /* ---------- 凭据弹窗 ---------- */
+  var credState = null; // { id, type, name, ip, auth_type, configured, username, last_used_at, last_result }
+
+  var REMOTE_PROBE_TYPES = ['openeuler', 'ubuntu', 'centos', 'macos', 'windows'];
+
+  function isRemoteType(type) { return REMOTE_PROBE_TYPES.indexOf(type) >= 0; }
+
+  function openCredential(item) {
+    credState = { id: item.id, type: item.type, name: item.name, ip: item.ip };
+    $('credTitle').textContent = '运维凭据 · ' + item.name + '（' + item.ip + '）';
+    $('credErr').textContent = '';
+    $('credForbidden').hidden = isRemoteType(item.type);
+    $('credServerName').textContent = item.name;
+    $('credServerIp').textContent = item.ip;
+
+    // 重置表单
+    $('credUser').value = '';
+    $('credPass').value = '';
+    $('credKey').value = '';
+    $('credKeyPass').value = '';
+    $('credHostKey').value = '';
+    $('credShowPass').checked = false;
+    updateCredForm();
+
+    // Windows 隐藏 SSH 私钥选项
+    var selAuth = $('credAuth');
+    if (item.type === 'windows') {
+      // 移除 ssh_key 选项
+      for (var i = selAuth.options.length - 1; i >= 0; i--) {
+        if (selAuth.options[i].value === 'ssh_key') selAuth.remove(i);
+      }
+      selAuth.value = 'password';
+    } else if (!selAuth.querySelector('option[value="ssh_key"]')) {
+      var opt = document.createElement('option');
+      opt.value = 'ssh_key'; opt.textContent = 'SSH 私钥';
+      selAuth.appendChild(opt);
+    }
+
+    showMask($('credMask'));
+
+    api('/api/servers/' + item.id + '/credential').then(function (d) {
+      credState.auth_type = d.auth_type;
+      credState.configured = !!d.configured;
+      credState.username = d.username;
+      credState.last_used_at = d.last_used_at;
+      credState.last_result = d.last_result;
+
+      // 元数据区
+      $('credAuthLabel').textContent = d.auth_type === 'ssh_key' ? 'SSH 私钥'
+        : (d.auth_type === 'password' ? '密码' : (d.configured ? '已配置' : '未配置'));
+      $('credStatusLabel').innerHTML = d.configured
+        ? '<span class="badge online">已保存</span>'
+        : '<span class="badge no_key">未配置</span>';
+      $('credLastLabel').textContent = d.last_used_at ? relTime(d.last_used_at) + (d.last_result ? (' · ' + d.last_result) : '') : '从未';
+
+      // 填充只读字段（密码/私钥后端永不回显，所以 PUT 留空保留旧值）
+      if (d.configured && d.username) $('credUser').value = d.username;
+      if (d.configured && d.auth_type) { selAuth.value = d.auth_type; updateCredForm(); }
+    }).catch(function (e) {
+      credState.configured = false;
+      credState.auth_type = null;
+      $('credAuthLabel').textContent = '未配置';
+      $('credStatusLabel').innerHTML = '<span class="badge no_key">未配置</span>';
+      $('credLastLabel').textContent = '从未';
+      if (e.status === 401) { toast('登录已失效'); hideMask($('credMask')); }
+    });
+  }
+
+  function updateCredForm() {
+    var auth = $('credAuth').value;
+    var isSsh = auth === 'ssh_key';
+    $('credPassBox').hidden = isSsh;
+    $('credSshBox').hidden = !isSsh;
+  }
+
+  function saveCredential() {
+    if (!credState) return;
+    var user = $('credUser').value.trim();
+    var auth = $('credAuth').value;
+    var body = { username: user, auth_type: auth };
+
+    if (!isRemoteType(credState.type)) {
+      $('credErr').textContent = '该服务器类型不支持远程运维，无需保存凭据'; return;
+    }
+    if (!user) { $('credErr').textContent = '请填写登录用户名'; return; }
+
+    if (auth === 'ssh_key') {
+      var key = $('credKey').value.trim();
+      if (!key) { $('credErr').textContent = 'SSH 私钥内容必填'; return; }
+      if (key.indexOf('BEGIN') < 0 || key.indexOf('END') < 0) {
+        $('credErr').textContent = '私钥内容应为 PEM 格式，含 BEGIN/END 头'; return;
+      }
+      body.private_key = key;
+      var kp = $('credKeyPass').value;
+      if (kp) body.passphrase = kp;
+    } else {
+      body.password = $('credPass').value; // PUT 空字符串保留旧值
+    }
+
+    var hk = $('credHostKey').value.trim();
+    if (hk) body.ssh_host_key = hk;
+
+    busy = true;
+    $('credSave').disabled = true;
+    api('/api/servers/' + credState.id + '/credential', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (d) {
+      hideMask($('credMask'));
+      credState = null;
+      toast('凭据已保存（密码/私钥仅后端密文保存）');
+      load();
+    }).catch(function (e) {
+      $('credErr').textContent = e.message;
+    }).then(function () {
+      busy = false;
+      $('credSave').disabled = false;
+    });
+  }
+
+  function testCredential() {
+    if (!credState) return;
+    busy = true;
+    $('credTest').disabled = true;
+    $('credTest').textContent = '测试中…';
+    api('/api/servers/' + credState.id + '/credential/test', { method: 'POST' }).then(function (d) {
+      if (d && d.ok) {
+        toast('✓ 连接成功 · 延迟 ' + (d.latency_ms || '—') + ' ms');
+        // 刷新元数据
+        credState.last_used_at = Math.floor(Date.now() / 1000);
+        credState.last_result = '连接成功';
+        $('credLastLabel').textContent = '刚刚 · 连接成功';
+      } else {
+        $('credErr').textContent = (d && d.message) || '测试失败';
+      }
+    }).catch(function (e) {
+      $('credErr').textContent = e.message;
+    }).then(function () {
+      busy = false;
+      $('credTest').disabled = false;
+      $('credTest').textContent = '测试连接';
+    });
+  }
+
+  function deleteCredential() {
+    if (!credState) return;
+    if (!confirm('确认清除 ' + credState.name + ' 的运维凭据？清除后将无法打开 Web SSH / 远程桌面。')) return;
+    busy = true;
+    $('credDelete').disabled = true;
+    api('/api/servers/' + credState.id + '/credential', { method: 'DELETE' }).then(function () {
+      hideMask($('credMask'));
+      credState = null;
+      toast('凭据已清除');
+      load();
+    }).catch(function (e) {
+      $('credErr').textContent = e.message;
+    }).then(function () {
+      busy = false;
+      $('credDelete').disabled = false;
+    });
+  }
+
+  function resolveDeepLink() {
+    // 处理 dashboard 跳过来的 /servers?cred=123
+    var params = new URLSearchParams(location.search);
+    var idStr = params.get('cred') || params.get('id');
+    if (!idStr) return;
+    var targetId = parseInt(idStr, 10);
+    if (!targetId) return;
+    // 等 load() 完成
+    var tries = 0;
+    var iv = setInterval(function () {
+      tries++;
+      if (tries > 40) { clearInterval(iv); return; }
+      var rows2 = document.querySelectorAll('#rows tr');
+      for (var i = 0; i < rows2.length; i++) {
+        var btn = rows2[i].querySelectorAll('button')[1]; // "凭据" 按钮
+        if (btn && btn.dataset && btn.dataset.id === String(targetId)) {
+          clearInterval(iv);
+          btn.click();
+          return;
+        }
+      }
+    }, 250);
+  }
+
   /* ---------- 删除 ---------- */
   function openDelete(item) {
     deletingId = item.id;
@@ -633,7 +914,9 @@
   Array.prototype.forEach.call(document.querySelectorAll('.mask'), function (mask) {
     mask.addEventListener('click', function (e) {
       // 密钥弹窗不允许点遮罩关闭，避免误触丢失一次性密钥
-      if (e.target === mask && mask.id !== 'keyMask') mask.hidden = true;
+      if (e.target === mask && mask.id !== 'keyMask' && mask.id !== 'credMask') mask.hidden = true;
+      // credMask 点遮罩也允许关闭（凭据不会丢，下次再 fetch 就有）
+      if (e.target === mask && mask.id === 'credMask') { credState = null; mask.hidden = true; }
     });
   });
   document.addEventListener('keydown', function (e) {
@@ -641,9 +924,21 @@
     Array.prototype.forEach.call(document.querySelectorAll('.mask'), function (m) {
       if (m.id !== 'keyMask') m.hidden = true;
     });
+    credState = null;
   });
 
+  /* ---------- 凭据弹窗事件 ---------- */
+  $('credAuth').addEventListener('change', updateCredForm);
+  $('credShowPass').addEventListener('change', function () {
+    $('credPass').type = this.checked ? 'text' : 'password';
+  });
+  $('credSave').addEventListener('click', saveCredential);
+  $('credTest').addEventListener('click', testCredential);
+  $('credDelete').addEventListener('click', deleteCredential);
+
   load();
+  // 仪表盘跳过来的深度链接：/servers?cred=123 → 自动打开该服务器的凭据弹窗
+  setTimeout(resolveDeepLink, 400);
 })();
 </script>
 </body>

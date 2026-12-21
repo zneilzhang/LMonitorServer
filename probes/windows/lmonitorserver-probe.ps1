@@ -70,6 +70,8 @@ $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------- 常量与脚本级状态
 $ProbeName = 'lmonitorserver-probe-windows'
+# 探针版本（v2.0 可选上报字段 probe_version，服务端用于探针远程管理的版本对比）
+$ProbeVersion = '2.0.0'
 $Version = '1.0'
 $IngestPath = '/api/ingest'
 $HttpTimeoutSec = 10
@@ -767,6 +769,7 @@ function New-Payload {
         }
         procs          = @($procs)
         connections    = @($connections)
+        probe_version  = [string]$ProbeVersion
     }
 }
 

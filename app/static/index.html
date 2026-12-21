@@ -4,7 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LMonitorServer - 实时看板</title>
-<link rel="stylesheet" href="/assets/app.css?v=20261212c">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230b1526'/%3E%3Cpath%20d='M6%2022l6-8%204%204%203-5%207%209'%20fill='none'%20stroke='%2338dbe8'%20stroke-width='2.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E">
+<!-- 关键 CSS 内联占位：服务端把 app.css + v2.css 直接内联到这里（层叠顺序与原 <link> 一致），
+     首屏省掉两个渲染阻塞请求；以静态文件方式打开时该行会保留为空注释，页面样式会退化，
+     因此页面必须经服务端路由（/）访问。 -->
+<!--__LM_INLINE_CSS__-->
+<!-- 首屏数据内联占位：服务端渲染 / 时在这里写入
+     <script>window.__BOOT__={"live":{…},"me":{…},"external":{…}}</script>
+     前端 dashboard.js 直接消费，首屏不再发 /api/live、/api/auth/me、/api/external/live；
+     占位符未被替换（例如直接用静态文件打开）时，前端自动回落到常规请求。 -->
+<!--__LM_BOOT__-->
 <style>
   /* == LMonitorServer 实时看板（M3）。暗色 #070b12 + 蓝青强调，参照 servers.html 的卡片/徽标规范。
      app.css 供登录页使用（body 居中、button 全宽渐变），此处逐项覆盖。 */
@@ -227,7 +236,7 @@
   .pempty { padding: 22px 0; text-align: center; color: #6f86a4; font-size: 12px; }
 
   /* ---------- 服务器 IP 正/反链图（实时看板底部全宽） ---------- */
-  .linkpanel { flex: 0 0 auto; height: 186px; margin: 0 14px 12px; padding: 7px 10px 8px;
+  .linkpanel { flex: 0 0 auto; height: 150px; margin: 0 14px 10px; padding: 6px 10px 7px;
                display: flex; flex-direction: column; position: relative; overflow: hidden;
                background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.1); border-radius: 12px; }
   .linkpanel::before { content: ""; position: absolute; left: 11px; top: 0; width: 36px; height: 2px;
@@ -237,6 +246,73 @@
   .linkpanel .lphead .hint { margin-left: auto; color: #6f86a4; font-size: 10px; font-weight: 400;
                              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .linkpanel .lgwrap { flex: 1; min-height: 0; display: flex; }
+
+  /* ---------- v2.0：分组看板 KPI 条 ---------- */
+  .kpistrip { flex: 0 0 auto; padding: 8px 14px 0; display: flex; gap: 8px; }
+  .kpistrip .kpi { flex: 0 1 258px; min-width: 150px; padding: 4px 9px; }
+  .kpistrip .kpi .ico { width: 21px; height: 21px; font-size: 10px; }
+  .kpistrip .kpi .kv { font-size: 14px; }
+  .kpistrip .kpi .kl { font-size: 9.2px; }
+  .kpistrip .kpi .ks { font-size: 8.6px; }
+  .kpistrip .kpi .kbox { min-width: 0; }
+
+  /* ---------- v2.0：分组容器（内网 / 外网站点） ---------- */
+  .grid .group { margin-bottom: 0; }
+  .grid .ghead { position: sticky; top: 0; z-index: 2; backdrop-filter: blur(2px); }
+  .grid .gbody { padding: 4px 0 5px; }
+  .grid #grpInternal .gbody { max-height: 196px; overflow-y: auto; scrollbar-width: thin;
+                              scrollbar-color: rgba(255,255,255,.16) transparent; }
+  .grid #grpInternal .gbody::-webkit-scrollbar { width: 6px; }
+  .grid #grpInternal .gbody::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 3px; }
+  .grid .gbody .scard { margin: 0 4px 6px; }
+  .grid .gbody .scard:last-child { margin-bottom: 1px; }
+  .ghead .gcnt.on { color: #9fe8c0; }
+  .ghead .gright { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+  .gmeta .stale { color: #ffd9a3; }
+  .srow .badge { font-size: 9px; line-height: 15px; padding: 0 5px; }
+  .srow .sbadge { display: inline-flex; gap: 4px; align-items: center; }
+  .grid .srow { flex-wrap: wrap; align-items: flex-start; padding: 4px 7px; }
+  .srow .xline { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; }
+  .srow .xmet { flex: 0 0 100%; margin: 1px 0 0 14px; color: #6f86a4; font-size: 8.4px;
+                line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gender { padding: 9px 8px; color: #6f86a4; font-size: 11px; text-align: center; line-height: 1.7; }
+  .gender.err { color: #ffb4b4; }
+  .sidehead .seg { margin-left: 6px; }
+  .sidehead .seg button { padding: 2px 7px; font-size: 10px; }
+
+  /* ---------- v2.0：详情区快捷登录块 ---------- */
+  .loginbox { border: 1px solid rgba(255,255,255,.09); background: rgba(0,0,0,.14);
+              border-radius: 8px; padding: 5px 9px 6px; }
+  .loginbox .lb-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .loginbox .lb-title b { font-size: 11px; white-space: nowrap; }
+  .loginbox .lb-title .cred { min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                              white-space: nowrap; font-size: 9.5px; color: #8fa6c4; }
+  .loginbox .lb-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  .loginbox .btn { padding: 3px 10px; font-size: 11px; }
+  .loginbox .btn.mini { padding: 2px 7px; font-size: 10px; }
+  .loginbox .lb-note { color: #5d7292; font-size: 8.8px; line-height: 1.5; margin-top: 3px; }
+  .loginbox .lb-note.warn { color: #ffd9a3; }
+
+  /* ---------- v2.0：外网快照详情 ---------- */
+  .exttag { color: #b98cff; border-color: rgba(185,140,255,.35); background: rgba(185,140,255,.1); }
+  #eTrend { display: block; width: 100%; height: 112px; }
+  #extBody .chartbox { position: relative; background: #050910; border: 1px solid rgba(255,255,255,.1);
+                       border-radius: 10px; overflow: hidden; }
+  #extBody .chartbox .cmsg { position: absolute; inset: 0; display: flex; align-items: center;
+                             justify-content: center; color: #6f86a4; font-size: 11px;
+                             background: rgba(5,9,16,.55); pointer-events: none; }
+  #extBody .note-box { padding: 5px 8px; font-size: 10px; line-height: 1.6; border-radius: 8px; }
+  #extBody .note-box.warn { color: #ffd9a3; background: rgba(245,196,81,.07); border-color: rgba(245,196,81,.22); }
+  #extBody .note-box { color: #b9c9de; background: rgba(56,219,232,.06); border-color: rgba(56,219,232,.18); }
+
+  /* ---------- v2.0：终端 / 弹层补充 ---------- */
+  .term-live { height: min(56vh, 400px); font-size: 12px; cursor: text; }
+  .term-live:focus { border-color: rgba(79,156,249,.6); box-shadow: 0 0 0 2px rgba(79,156,249,.12); }
+  .modal .kvlist { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px 16px;
+                   padding: 9px 10px; border-radius: 8px; background: rgba(0,0,0,.18);
+                   border: 1px solid rgba(255,255,255,.08); }
+  .modal .kvlist .k { color: #5d7292; font-size: 9.5px; }
+  .modal .kvlist .v { color: #c4d3e7; font-size: 10.5px; }
 
   /* ---------- 窄屏回退：上下堆叠，允许页面滚动（此时禁用拖拽分栏） ---------- */
   @media (max-width: 1020px) {
@@ -269,11 +345,35 @@
     <i></i><span id="connErrText">实时数据连接失败，正在重试…</span>
   </div>
 
-  <!-- 主区域：左卡片单列 + 可拖拽分隔条 + 右单机详情 -->
+  <!-- v2.0 分组 KPI：内网与外网分别统计，不合并成“在线总数” -->
+  <div class="kpis kpistrip" id="kpiStrip" style="--n:2"></div>
+
+  <!-- 主区域：左分组栏 + 可拖拽分隔条 + 右单机详情 -->
   <main class="main" id="main">
     <section class="side" id="side">
-      <div class="sidehead"><span>服务器</span><span class="sp"></span><span class="sum" id="srvSummary"></span></div>
-      <div class="grid" id="cards"></div>
+      <div class="sidehead">
+        <span>服务器分组</span>
+        <span class="sum" id="srvSummary"></span>
+        <span class="sp"></span>
+        <div class="seg" id="segScope" title="切换分组显示范围（记忆到本机）">
+          <button type="button" data-scope="all">全部</button>
+          <button type="button" data-scope="internal">内网</button>
+          <button type="button" data-scope="external">外网</button>
+        </div>
+      </div>
+      <div class="grid" id="cards">
+        <div class="group" id="grpInternal">
+          <div class="ghead" id="intHead" title="点击折叠/展开内网分组">
+            <span class="caret">▾</span><i class="dot online"></i>
+            <span class="gname">内网服务器</span>
+            <span class="gcnt" id="intCnt">0/0</span>
+            <span class="gright"><span class="badge snapshot" style="font-size:8px">实时</span></span>
+            <span class="gmeta" id="intMeta">实时 · 2 秒刷新</span>
+          </div>
+          <div class="gbody" id="intCards"><!--__LM_CARDS__--><div class="gempty" id="intEmpty" hidden>暂无本侧服务器</div></div>
+        </div>
+        <div id="extGroups"></div>
+      </div>
       <div class="cardsmsg" id="cardsMsg" hidden>正在加载实时数据…</div>
     </section>
 
@@ -285,7 +385,7 @@
       <div class="dph" id="detailPh">
         <div class="ico">◉</div>
         <div class="l1">尚未选择服务器</div>
-        <div class="l2">点击左侧卡片，查看实时指标、心跳曲线与 Top 5 进程</div>
+        <div class="l2">点击左侧分组中的服务器：内网看实时指标与快捷登录，外网看快照与趋势</div>
       </div>
     </section>
   </main>
@@ -299,8 +399,81 @@
     <div class="lgwrap" id="linkGraph"></div>
   </section>
 
-<script src="/assets/linkgraph.js?v=0.0.9"></script>
-<script src="/assets/dashboard.js?v=0.0.9"></script>
-<script src="/assets/errorlog.js?v=0.0.9"></script>
+<!-- v2.0 快捷登录确认 -->
+  <div class="mask" id="loginMask" hidden>
+    <div class="modal mid">
+      <button class="close" type="button" data-close-login>✕</button>
+      <h3 id="loginTitle">快捷登录</h3>
+      <p class="sub" id="loginSub">将使用系统保存的凭据登录；本次会话会写入审计，仅记录操作人、时间、目标与结果。</p>
+      <div class="kvlist">
+        <div class="kv"><span class="k">目标</span><span class="v mono" id="lgTarget">—</span></div>
+        <div class="kv"><span class="k">协议</span><span class="v" id="lgProto">—</span></div>
+        <div class="kv"><span class="k">用户名</span><span class="v mono" id="lgUser">—</span></div>
+        <div class="kv"><span class="k">认证</span><span class="v" id="lgAuth">—</span></div>
+        <div class="kv"><span class="k">来源</span><span class="v" id="lgSource">本侧实时探针</span></div>
+        <div class="kv"><span class="k">审计</span><span class="v" id="lgAudit">已开启（仅元数据）</span></div>
+      </div>
+      <div class="note-box warn" id="lgWarn" style="margin-top:9px;padding:6px 8px;font-size:9.6px">
+        凭据由服务端解密后仅用于本次会话，不会返回浏览器；会话空闲 15 分钟自动断开。
+      </div>
+      <div class="acts">
+        <button class="btn ghost" type="button" data-close-login>取消</button>
+        <button class="btn primary" type="button" id="btnLoginGo">打开会话</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v2.0 Web SSH 终端（原生 DOM + WebSocket，无 xterm 依赖） -->
+  <div class="mask" id="termMask" hidden data-static="1">
+    <div class="modal wide">
+      <button class="close" type="button" id="btnTermClose">✕</button>
+      <div class="row" style="gap:6px">
+        <h3 style="margin:0" id="termTitle">Web SSH</h3>
+        <span class="badge mute" id="termBadge">未连接</span>
+        <span class="badge plain">已审计</span>
+        <span class="sp"></span>
+        <span class="faint mono" style="font-size:9px" id="termMeta"></span>
+      </div>
+      <div class="term term-live" id="termBody" tabindex="0" role="log" aria-live="polite"></div>
+      <div class="row" style="margin-top:8px">
+        <span class="faint" style="font-size:9.4px" id="termHint">会话由服务端 WebSocket 通道转发；关闭窗口即断开，空闲 15 分钟自动断开。</span>
+        <span class="sp"></span>
+        <button class="btn primary" type="button" id="btnTermClose2">断开并关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- v2.0 本地 RDP（下载 .rdp 交给 Windows mstsc） -->
+  <div class="mask" id="rdpMask" hidden>
+    <div class="modal mid">
+      <button class="close" type="button" data-close-rdp>✕</button>
+      <h3 id="rdpTitle">远程桌面</h3>
+      <p class="sub">浏览器内 RDP 需要图形网关，超出当前单容器轻量边界。本页下载 <span class="mono">.rdp</span> 文件，由 Windows 原生 <span class="mono">mstsc</span> 打开。</p>
+      <div class="mono" id="rdpPreview" style="padding:8px 10px;border-radius:8px;background:#050910;border:1px solid rgba(120,160,220,.25);font-size:10px;line-height:1.7;color:#b9e2ff;white-space:pre-wrap">正在生成…</div>
+      <div class="note-box warn" style="margin-top:9px;padding:6px 8px;font-size:9.6px">
+        密码不写入 <span class="mono">.rdp</span>，首次连接由 Windows 客户端提示输入或使用本机凭据管理器；下载动作会写入审计。
+      </div>
+      <div class="acts">
+        <button class="btn ghost" type="button" id="btnRdpCopy">复制用户名</button>
+        <button class="btn ghost" type="button" data-close-rdp>取消</button>
+        <button class="btn primary" type="button" id="btnRdpDownload">下载 .rdp</button>
+      </div>
+    </div>
+  </div>
+
+<!-- 首屏卡片已由服务端渲染（数据即 index 的 __BOOT__）：dashboard.js 改为 load 之后再注入，
+     既不占首屏关键路径，也不拖慢 load；脚本到位后接管同一批卡片节点并继续 2s/5s 轮询。 -->
+<script>
+(function () {
+  function boot() {
+    var s = document.createElement('script');
+    s.src = '/assets/dashboard.js?v=20261222b';
+    s.async = true;
+    document.head.appendChild(s);
+  }
+  if (document.readyState === 'complete') boot();
+  else window.addEventListener('load', boot);
+})();
+</script>
 </body>
 </html>

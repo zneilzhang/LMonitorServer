@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LMonitorServer - 操作审计</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230b1526'/%3E%3Cpath%20d='M6%2022l6-8%204%204%203-5%207%209'%20fill='none'%20stroke='%2338dbe8'%20stroke-width='2.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/v2.css?v=20261221a">
+</head>
+<body data-page="audit">
+  <div class="bar">
+    <b class="brand">LMonitorServer</b><span class="crumb">/</span><span class="page">操作审计</span>
+    <span class="tag sitetag">远程操作 · 不含控制台登录 · 不录屏</span>
+    <span class="sp"></span>
+    <span class="who faint"></span>
+  </div>
+
+  <div class="wrap">
+    <div class="kpis" style="--n:6">
+      <div class="kpi info"><div class="ico">◎</div><div class="kbox"><div class="kl">审计记录</div><div class="kv" id="kTotal">—</div><div class="ks" id="kTotalSub">符合当前筛选</div></div></div>
+      <div class="kpi ok"><div class="ico">⌨</div><div class="kbox"><div class="kl">Web SSH</div><div class="kv" id="kSsh">—</div><div class="ks" id="kSshSub">本页记录中</div></div></div>
+      <div class="kpi"><div class="ico">▣</div><div class="kbox"><div class="kl">远程桌面</div><div class="kv" id="kRdp">—</div><div class="ks" id="kRdpSub">本地 .rdp 下载</div></div></div>
+      <div class="kpi bad"><div class="ico">!</div><div class="kbox"><div class="kl">失败</div><div class="kv" id="kFail">—</div><div class="ks" id="kFailSub">本页记录中</div></div></div>
+      <div class="kpi warn"><div class="ico">◉</div><div class="kbox"><div class="kl">活跃会话</div><div class="kv" id="kActive">—</div><div class="ks" id="kActiveSub">—</div></div></div>
+      <div class="kpi mute"><div class="ico">▤</div><div class="kbox"><div class="kl">审计保留</div><div class="kv">180 天</div><div class="ks">默认值 · 只读不可改</div></div></div>
+    </div>
+
+    <div class="grid2" style="grid-template-columns:minmax(0,1.5fr) minmax(390px,.8fr)">
+      <section class="panel">
+        <div class="ph">
+          <span>操作审计</span><span class="hint">谁 · 何时 · 哪台 · 结果 · 时长 · 仅远程操作，不含控制台登录</span>
+          <span class="acts">
+            <button class="btn mini ghost" type="button" id="btnExport">导出 CSV</button>
+          </span>
+        </div>
+        <div class="row" style="flex:0 0 auto;padding:0 1px 6px;gap:5px;flex-wrap:wrap">
+          <select class="input" id="fRange" style="width:92px;padding:2px 6px;font-size:10px">
+            <option value="today">今天</option>
+            <option value="7d">最近 7 天</option>
+            <option value="30d">最近 30 天</option>
+            <option value="all">全部</option>
+          </select>
+          <select class="input" id="fProto" style="width:106px;padding:2px 6px;font-size:10px">
+            <option value="">全部协议</option>
+            <option value="ssh">Web SSH</option>
+            <option value="rdp">远程桌面</option>
+            <option value="probe">探针任务</option>
+            <option value="credential">凭据变更</option>
+          </select>
+          <select class="input" id="fResult" style="width:88px;padding:2px 6px;font-size:10px">
+            <option value="">全部结果</option>
+            <option value="success">成功</option>
+            <option value="fail">失败</option>
+            <option value="running">进行中</option>
+          </select>
+          <input class="input" id="fUser" placeholder="操作人" style="width:92px;padding:2px 6px;font-size:10px">
+          <input class="input" id="fServer" placeholder="服务器/ID" style="width:100px;padding:2px 6px;font-size:10px">
+          <button class="btn mini ghost" type="button" id="btnQuery">查询</button>
+          <span class="sp"></span>
+          <span class="faint" style="font-size:9px" id="qHint">按需求不记录命令内容与屏幕</span>
+        </div>
+        <div class="tblwrap">
+          <table class="dt">
+            <colgroup><col style="width:14%"><col style="width:10%"><col style="width:11%"><col style="width:17%"><col style="width:11%"><col style="width:8%"><col style="width:8%"><col style="width:21%"></colgroup>
+            <thead><tr><th>时间</th><th>操作人</th><th>来源 IP</th><th>目标服务器</th><th>协议/动作</th><th>结果</th><th>时长</th><th>详情</th></tr></thead>
+            <tbody id="auditRows"><tr><td colspan="8"><div class="emptylist">正在读取审计记录…</div></td></tr></tbody>
+          </table>
+        </div>
+        <div class="pager">
+          <span class="faint" style="font-size:9px">按需求<b>不记录</b>命令内容、键盘输入、屏幕画面与文件内容；仅保留会话元数据。</span>
+          <span class="sp"></span>
+          <span class="pg" id="pgInfo">—</span>
+          <button class="btn mini ghost" id="pgPrev" type="button">上一页</button>
+          <button class="btn mini ghost" id="pgNext" type="button">下一页</button>
+        </div>
+      </section>
+
+      <div class="splitv" style="grid-template-rows:minmax(0,1fr) 214px">
+        <section class="panel">
+          <div class="ph"><span>活跃会话</span><span class="hint">可手动断开 · 空闲超时 15 分钟</span></div>
+          <div style="flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;overflow:auto" id="sessionList">
+            <div class="emptylist">正在读取活跃会话…</div>
+          </div>
+          <div class="row" style="flex:0 0 auto;padding-top:5px">
+            <span class="faint" style="font-size:8.8px" id="meLine">—</span>
+            <span class="sp"></span>
+            <span class="badge plain">只读审计</span>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="ph"><span>登录时段分布</span><span class="hint" id="hourHint">本次加载 · 每小时会话数</span></div>
+          <div class="chartbox" style="flex:1;min-height:0"><canvas id="hourChart"></canvas></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div class="mask" id="auditMask" hidden>
+    <div class="modal mid">
+      <button class="close" type="button" data-close-audit>✕</button>
+      <h3>审计详情</h3>
+      <p class="sub">仅包含会话元数据；系统不采集命令、键盘、屏幕与文件内容。</p>
+      <div class="kvlist" id="auditDetail" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px;padding:9px 10px;border-radius:8px;background:rgba(0,0,0,.18);border:1px solid rgba(255,255,255,.08)"></div>
+      <div class="note-box" style="margin-top:9px;padding:6px 8px;font-size:9.5px">
+        如需命令级审计或屏幕录制，需重新定义需求与合规口径；当前版本明确不做。
+      </div>
+      <div class="acts"><button class="btn primary" type="button" data-close-audit>关闭</button></div>
+    </div>
+  </div>
+
+<script src="/assets/v2-common.js?v=20261221c"></script>
+<script src="/assets/ops-audit.js?v=20261221b"></script>
+</body>
+</html>

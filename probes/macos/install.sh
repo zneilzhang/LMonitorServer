@@ -63,6 +63,13 @@ while [ $# -gt 0 ]; do
       KEY="$2"
       shift 2
       ;;
+    --key-file)
+      # v2.0：从 0600 文件读取密钥，避免密钥出现在命令行
+      [ $# -ge 2 ] || die "--key-file 需要一个值"
+      [ -r "$2" ] || die "无法读取 --key-file 指定的文件: $2"
+      KEY="$(tr -d '\r\n' < "$2")"
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -74,7 +81,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$SERVER" ] || { usage >&2; die "缺少 --server 参数"; }
-[ -n "$KEY" ] || die "缺少 --key 参数"
+[ -n "$KEY" ] || die "缺少 --key 或 --key-file 参数"
 case "$SERVER" in
   http://*|https://*) : ;;
   *) die "--server 必须以 http:// 或 https:// 开头" ;;

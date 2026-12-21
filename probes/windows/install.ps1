@@ -47,6 +47,7 @@
 param(
     [string]$Server = '',
     [string]$Key = '',
+    [string]$KeyFile = '',
     [int]$Interval = 5
 )
 
@@ -85,10 +86,12 @@ function Fail {
 function Show-Usage {
     Write-Host ''
     Write-Host '用法: powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Server <URL> -Key <PROBE_KEY> [-Interval 5]'
+    Write-Host '      powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Server <URL> -KeyFile <KEY_FILE> [-Interval 5]'
     Write-Host ''
     Write-Host '参数:'
     Write-Host '  -Server    LMonitorServer 服务端地址，如 https://192.0.2.10（必填）'
-    Write-Host '  -Key       探针密钥，服务器新增/轮换时仅展示一次（必填）'
+    Write-Host '  -Key       探针密钥，服务器新增/轮换时仅展示一次（必填，二选一）'
+    Write-Host '  -KeyFile   含探针密钥的文件（供远程下发，密钥不出现在命令行）'
     Write-Host '  -Interval  采集间隔秒，默认 5'
     Write-Host ''
 }
@@ -101,9 +104,20 @@ if (-not $isAdmin) {
 }
 
 # ---------------------------------------------------------------- 2) 参数校验
+if (-not $Key -and $KeyFile) {
+    # v2.0：远程下发时密钥写在受限 ACL 的临时文件里，避免出现在命令行
+    if (-not (Test-Path -LiteralPath $KeyFile)) {
+        Fail ('-KeyFile 指定文件不存在：' + $KeyFile)
+    }
+    try {
+        $Key = (Get-Content -LiteralPath $KeyFile -Raw).Trim()
+    } catch {
+        Fail ('读取 -KeyFile 失败：' + $_.Exception.Message)
+    }
+}
 if (-not $Server -or -not $Key) {
     Show-Usage
-    Fail '缺少 -Server 或 -Key 参数'
+    Fail '缺少 -Server 或 -Key/-KeyFile 参数'
 }
 $Server = $Server.Trim().TrimEnd('/')
 if ($Server -notmatch '^https?://') {

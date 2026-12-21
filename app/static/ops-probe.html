@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LMonitorServer - 探针管理</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230b1526'/%3E%3Cpath%20d='M6%2022l6-8%204%204%203-5%207%209'%20fill='none'%20stroke='%2338dbe8'%20stroke-width='2.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/v2.css?v=20261221a">
+</head>
+<body data-page="probe">
+  <div class="bar">
+    <b class="brand">LMonitorServer</b><span class="crumb">/</span><span class="page">探针管理</span>
+    <span class="tag sitetag">本侧</span>
+    <span class="sp"></span>
+    <span class="who faint"></span>
+  </div>
+
+  <div class="wrap">
+    <div class="kpis" style="--n:6">
+      <div class="kpi"><div class="ico">▤</div><div class="kbox"><div class="kl">本侧服务器</div><div class="kv" id="kTotal">—</div><div class="ks">不含外网快照</div></div></div>
+      <div class="kpi ok"><div class="ico">✓</div><div class="kbox"><div class="kl">已装探针</div><div class="kv" id="kInstalled">—</div><div class="ks" id="kInstalledSub">版本已知</div></div></div>
+      <div class="kpi warn"><div class="ico">↑</div><div class="kbox"><div class="kl">可升级</div><div class="kv" id="kUpgradable">—</div><div class="ks" id="kTarget">目标版本 —</div></div></div>
+      <div class="kpi mute"><div class="ico">⚿</div><div class="kbox"><div class="kl">无凭据</div><div class="kv" id="kNoCred">—</div><div class="ks" id="kNoCredSub">无法远程下发</div></div></div>
+      <div class="kpi bad"><div class="ico">!</div><div class="kbox"><div class="kl">预检查未通过</div><div class="kv" id="kPreFail">—</div><div class="ks">WinRM/认证/磁盘</div></div></div>
+      <div class="kpi info"><div class="ico">◉</div><div class="kbox"><div class="kl">任务状态</div><div class="kv" id="kTask">空闲</div><div class="ks" id="kTaskSub">最近 20 个任务可查</div></div></div>
+    </div>
+
+    <div class="grid2" style="grid-template-columns:minmax(0,1.42fr) minmax(390px,.82fr)">
+      <section class="panel">
+        <div class="ph">
+          <span>本侧服务器探针</span>
+          <span class="hint" id="listHint">SSH / PowerShell Remoting · 并发 3</span>
+          <span class="acts">
+            <select class="input" id="fPlat" style="width:104px;padding:2px 6px;font-size:10px">
+              <option value="">全部平台</option>
+            </select>
+            <select class="input" id="fState" style="width:112px;padding:2px 6px;font-size:10px">
+              <option value="">全部状态</option>
+              <option value="upgrade">可升级</option>
+              <option value="ready">最新</option>
+              <option value="nocred">无凭据</option>
+              <option value="prefail">预检查未通过</option>
+              <option value="unknown">版本未知</option>
+            </select>
+          </span>
+        </div>
+        <div class="row" style="flex:0 0 auto;padding:0 1px 6px">
+          <span class="faint" style="font-size:9.5px">已选 <b id="selCount" style="color:#dfe8f5">0</b> 台</span>
+          <span class="sp"></span>
+          <button class="btn mini ghost" id="btnPrecheck" type="button" disabled>预检查</button>
+          <button class="btn mini" id="btnInstall" type="button" disabled>安装探针</button>
+          <button class="btn mini primary" id="btnUpgrade" type="button" disabled>升级</button>
+          <button class="btn mini ghost" id="btnUninstall" type="button" disabled>卸载</button>
+        </div>
+        <div class="tblwrap">
+          <table class="dt">
+            <colgroup><col style="width:4%"><col style="width:17%"><col style="width:11%"><col style="width:10%"><col style="width:10%"><col style="width:8%"><col style="width:10%"><col style="width:13%"><col style="width:17%"></colgroup>
+            <thead><tr><th><input type="checkbox" id="chkAll"></th><th>服务器</th><th>平台</th><th>当前</th><th>目标</th><th>连接</th><th>凭据</th><th>预检查</th><th>操作</th></tr></thead>
+            <tbody id="probeRows"><tr><td colspan="9"><div class="emptylist">正在读取服务器…</div></td></tr></tbody>
+          </table>
+        </div>
+        <div class="note-box" style="flex:0 0 auto;margin-top:6px;padding:5px 7px;font-size:9.1px">
+          <b>升级建议：</b>先选 1 台升级并验证上报，再批量执行；Windows 目标先完成 WinRM 预检查，避免批量任务中途失败。
+        </div>
+        <div class="row" style="flex:0 0 auto;padding-top:5px">
+          <span class="faint" style="font-size:9px">预检查未通过的行不能执行任务；失败原因与脱敏日志可在右侧任务面板查看。</span>
+          <span class="sp"></span>
+          <span class="badge plain">本侧</span>
+        </div>
+      </section>
+
+      <div class="splitv" style="grid-template-rows:minmax(0,1fr) 252px">
+        <section class="panel">
+          <div class="ph"><span id="taskTitle">任务面板</span><span class="hint" id="taskHint">尚未执行任务</span></div>
+          <div style="flex:0 0 auto;display:flex;align-items:center;gap:7px;padding:2px 0 6px">
+            <div class="tbar" style="flex:1;margin:0;height:5px"><i id="taskBar" style="width:0%"></i></div>
+            <span class="mono" id="taskPct" style="font-size:10px;color:#dfe8f5">0%</span>
+            <button class="btn mini ghost" id="btnRetry" type="button" hidden>重试失败项</button>
+            <button class="btn mini ghost" id="btnCancel" type="button" hidden>取消任务</button>
+          </div>
+          <div class="scroll" id="taskServers" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:5px;padding-right:2px">
+            <div class="emptylist">勾选服务器后执行安装 / 升级 / 卸载，这里显示逐台进度。</div>
+          </div>
+          <div class="note-box bad" id="taskError" hidden style="flex:0 0 auto;padding:5px 7px;font-size:9.2px;margin-top:4px"></div>
+          <div class="note-box" id="taskParams" style="flex:0 0 auto;padding:5px 7px;font-size:9.1px;margin-top:4px">
+            <b>任务参数：</b>并发 3 · 单台超时 120s · 安装/卸载失败不自动重试 · 日志脱敏（密钥/密码/Token）。
+          </div>
+          <div class="term" id="taskLog" style="flex:0 0 96px;height:96px;font-size:9.4px;line-height:1.6;padding:5px 7px;margin-top:6px">
+            <div class="faint">暂无任务日志</div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="ph"><span id="winrmTitle">WinRM 引导</span><span class="hint" id="winrmHint">选择 Windows 服务器查看</span></div>
+          <div class="faint" id="winrmDesc" style="flex:0 0 auto;font-size:9.3px;line-height:1.6;margin-bottom:4px">
+            目标机未开启 WinRM 时一键操作必然失败。请在目标 Windows 以管理员 PowerShell 执行检测与开启命令。
+          </div>
+          <div class="mono" id="winrmCmd" style="flex:1;min-height:0;overflow:auto;padding:5px 7px;border-radius:7px;background:#050910;
+               border:1px solid rgba(120,160,220,.25);font-size:8.3px;line-height:1.5;color:#b9e2ff"></div>
+          <div class="row" style="flex:0 0 auto;margin-top:5px">
+            <span class="faint" style="font-size:8.6px">工作组需 TrustedHosts；建议 HTTPS 5986</span>
+            <span class="sp"></span>
+            <button class="btn mini ghost" id="btnWinrmCopy" type="button" disabled>复制</button>
+            <button class="btn mini" id="btnWinrmRetest" type="button" disabled>重新检测</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div class="mask" id="taskMask" hidden>
+    <div class="modal mid">
+      <button class="close" type="button" data-close-task>✕</button>
+      <h3 id="tmTitle">升级探针</h3>
+      <p class="sub" id="tmSub">先预检查，再逐台执行，失败项不自动重试。</p>
+      <div class="kvlist" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px;padding:9px 10px;border-radius:8px;background:rgba(0,0,0,.18);border:1px solid rgba(255,255,255,.08)">
+        <div class="kv"><span class="k">目标</span><span class="v" id="tmTargets">—</span></div>
+        <div class="kv"><span class="k">目标版本</span><span class="v mono" id="tmVersion">—</span></div>
+        <div class="kv"><span class="k">连接方式</span><span class="v" id="tmTransport">—</span></div>
+        <div class="kv"><span class="k">并发</span><span class="v"><input class="input mono" id="tmConcurrency" value="3" style="width:52px;display:inline-block;padding:1px 5px;font-size:10px"> 台（1–10）</span></div>
+      </div>
+      <div class="note-box warn" style="margin-top:9px;padding:6px 8px;font-size:9.6px" id="tmWarn">
+        远程下发复用已存凭据；密钥通过 0600 临时文件传递，不进入命令行参数；任务日志会脱敏。卸载会停止服务但保留服务器登记与历史数据。
+      </div>
+      <div class="acts">
+        <button class="btn ghost" type="button" data-close-task>取消</button>
+        <button class="btn primary" type="button" id="btnTaskStart">开始执行</button>
+      </div>
+    </div>
+  </div>
+
+<script src="/assets/v2-common.js?v=20261221c"></script>
+<script src="/assets/ops-probe.js?v=20261221b"></script>
+</body>
+</html>

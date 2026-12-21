@@ -4,9 +4,9 @@
 # 自签证书、gzip、80→443 跳转、应用层限流全部由容器内应用承担，无 nginx 依赖）。
 #
 # 构建（默认本机架构）：
-#   docker build -t lmonitorserver:0.0.9 .
+#   docker build -t lmonitorserver:2.0.0 .
 # 指定架构（需 buildx / QEMU 或原生架构构建机）：
-#   docker buildx build --platform linux/amd64 -t lmonitorserver:0.0.9 --load .
+#   docker buildx build --platform linux/amd64 -t lmonitorserver:2.0.0 --load .
 #
 # 依赖不调用 pip、不联网：直接把 wheels/<arch> 解包到 /opt/lmonitorserver/vendor，
 # 与离线安装包 packaging/install.sh 的做法保持一致。

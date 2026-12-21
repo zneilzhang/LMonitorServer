@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LMonitorServer - 内网数据导入</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230b1526'/%3E%3Cpath%20d='M6%2022l6-8%204%204%203-5%207%209'%20fill='none'%20stroke='%2338dbe8'%20stroke-width='2.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets/v2.css?v=20261221a">
+</head>
+<body data-page="import">
+  <div class="bar">
+    <b class="brand">LMonitorServer</b><span class="crumb">/</span><span class="page">内网数据导入</span>
+    <span class="tag warn sitetag">内网 · 仅保存公钥</span>
+    <span class="sp"></span>
+    <span class="who faint"></span>
+  </div>
+
+  <div class="wrap">
+    <div class="kpis" style="--n:6">
+      <div class="kpi"><div class="ico">▤</div><div class="kbox"><div class="kl">已导入包</div><div class="kv" id="kCount">—</div><div class="ks" id="kCountSub">累计成功导入</div></div></div>
+      <div class="kpi ok"><div class="ico">✓</div><div class="kbox"><div class="kl">最近导入</div><div class="kv" id="kLastImport">—</div><div class="ks" id="kLastPkg">—</div></div></div>
+      <div class="kpi info"><div class="ico">#</div><div class="kbox"><div class="kl">最新包序号</div><div class="kv" id="kSeq">—</div><div class="ks" id="kSeqSub">—</div></div></div>
+      <div class="kpi warn"><div class="ico">⛨</div><div class="kbox"><div class="kl">当前公钥</div><div class="kv" id="kKey" style="font-size:12px">—</div><div class="ks" id="kKeySub">—</div></div></div>
+      <div class="kpi mute"><div class="ico">↺</div><div class="kbox"><div class="kl">重复跳过</div><div class="kv" id="kDup">—</div><div class="ks">最近 30 天</div></div></div>
+      <div class="kpi bad"><div class="ico">!</div><div class="kbox"><div class="kl">失败/拒绝</div><div class="kv" id="kBad">—</div><div class="ks">已隔离并记录</div></div></div>
+    </div>
+
+    <div class="grid2">
+      <section class="panel">
+        <div class="ph"><span>上传导入</span><span class="hint" id="uploadHint">仅接受 .lmsnap；单文件上限 32 MB</span></div>
+        <div id="dropZone" style="flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+             min-height:104px;border:1px dashed rgba(120,160,220,.42);border-radius:9px;background:rgba(56,219,232,.035);
+             color:var(--mut);cursor:pointer;transition:border-color .15s,background .15s">
+          <div style="font-size:20px;line-height:1;color:#7fb6ff">⇪</div>
+          <div style="font-size:11.5px;color:#dfe8f5">拖入快照包，或 <span style="color:#7fb6ff">点击选择文件</span></div>
+          <div class="faint" style="font-size:9.3px">包由外网按周期生成，带 Ed25519 签名；内网仅保存公钥</div>
+          <input type="file" id="fileInput" accept=".lmsnap" hidden>
+        </div>
+
+        <div id="preflight" hidden style="flex:1;min-height:0;display:flex;flex-direction:column;gap:7px;padding-top:7px">
+          <div class="row" style="gap:8px;padding:6px 8px;border:1px solid rgba(255,255,255,.09);border-radius:8px;background:rgba(0,0,0,.16)">
+            <span class="badge info">包信息</span>
+            <div style="min-width:0;flex:1">
+              <div class="mono trunc" id="fileName" style="font-size:10.5px;color:#dfe8f5">—</div>
+              <div class="faint mono" id="fileMeta" style="font-size:9px">—</div>
+            </div>
+            <button class="btn mini ghost" type="button" id="btnClear">移除</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 10px">
+            <div class="steps" id="checkSteps">
+              <div class="step" data-c="0"><span class="sdot">1</span><span class="st"><b>格式与路径安全</b><span class="faint"> · 白名单文件</span></span><span class="sx">待校验</span></div>
+              <div class="step" data-c="1"><span class="sdot">2</span><span class="st"><b>版本兼容</b><span class="faint"> · format_version</span></span><span class="sx">待校验</span></div>
+              <div class="step" data-c="2"><span class="sdot">3</span><span class="st"><b>内容摘要</b><span class="faint"> · SHA-256</span></span><span class="sx">待校验</span></div>
+              <div class="step" data-c="3"><span class="sdot">4</span><span class="st"><b>公钥与签名</b><span class="faint"> · Ed25519</span></span><span class="sx">待校验</span></div>
+            </div>
+            <div class="steps">
+              <div class="step" data-c="4"><span class="sdot">5</span><span class="st"><b>重复检测</b><span class="faint"> · package_uid</span></span><span class="sx">待校验</span></div>
+              <div class="step" data-c="5"><span class="sdot">6</span><span class="st"><b>数据字段</b><span class="faint"> · IP / 时间 / 数量</span></span><span class="sx">待校验</span></div>
+              <div class="step" data-c="6"><span class="sdot">7</span><span class="st"><b>站点与序号</b><span class="faint"> · 冲突检测</span></span><span class="sx">待校验</span></div>
+              <div class="step" data-c="7"><span class="sdot">8</span><span class="st"><b>落库前汇总</b><span class="faint"> · 服务器/指标点</span></span><span class="sx">待校验</span></div>
+            </div>
+          </div>
+          <div class="note-box" id="preflightMsg" hidden style="padding:5px 8px;font-size:9.6px"></div>
+          <div class="row" style="flex:0 0 auto">
+            <span class="faint" style="font-size:9.3px">校验通过后才会写入业务表；失败整体回滚。</span>
+            <span class="sp"></span>
+            <button class="btn primary" id="btnImport" type="button" disabled>确认导入</button>
+          </div>
+        </div>
+
+        <div id="emptyState" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;color:var(--faint);font-size:10.5px;text-align:center;line-height:1.8">
+          <div>尚无待处理文件，选择外网导出的 <span class="mono">.lmsnap</span> 包后在这里预检</div>
+          <div class="row" style="gap:6px;width:100%;max-width:560px">
+            <div class="tile" style="flex:1;text-align:left"><div class="tl">1 · 选择包</div><div style="font-size:9.2px;color:#c4d3e7;margin-top:2px">拖拽或点击选择，上限 32 MB</div></div>
+            <div class="tile" style="flex:1;text-align:left"><div class="tl">2 · 自动校验</div><div style="font-size:9.2px;color:#c4d3e7;margin-top:2px">格式/摘要/公钥签名/重复</div></div>
+            <div class="tile" style="flex:1;text-align:left"><div class="tl">3 · 确认导入</div><div style="font-size:9.2px;color:#c4d3e7;margin-top:2px">单事务落库并写入记录</div></div>
+          </div>
+          <div class="note-box" style="max-width:560px;padding:4px 7px;font-size:9px;text-align:left">
+            包内文件：<span class="mono">manifest.json</span> · <span class="mono">servers.json</span> · <span class="mono">metrics.ndjson</span> · <span class="mono">signature.ed25519</span>
+          </div>
+          <div class="note-box warn" style="max-width:560px;padding:4px 7px;font-size:9px;text-align:left">
+            <b>安全说明：</b>内网只保存外网公钥，私钥不出外网；导入只做验签与入库，不会向外网发起任何连接。
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="ph"><span>公钥管理</span><span class="hint">内网只存公钥，私钥不出外网</span>
+          <span class="acts">
+            <button class="btn mini ghost" id="btnUploadKey" type="button">上传新公钥</button>
+          </span>
+        </div>
+        <div id="keyActive" style="flex:0 0 auto;padding:7px 9px;border:1px solid rgba(56,219,232,.22);border-radius:8px;background:rgba(56,219,232,.05)">
+          <div class="row"><span class="badge info">启用中</span><span class="mono" style="font-size:10.5px;color:#dfe8f5" id="keyName">—</span><span class="sp"></span><span class="faint" style="font-size:9px" id="keyCreated">—</span></div>
+          <div class="mono faint" style="font-size:9px;margin-top:4px;line-height:1.6" id="keyFpr">—</div>
+          <div class="faint" style="font-size:9px;margin-top:3px" id="keySiteBind">站点绑定：—</div>
+          <div class="row" style="margin-top:6px">
+            <button class="btn mini ghost" type="button" id="btnCopyFpr">复制指纹</button>
+            <button class="btn mini ghost" type="button" id="btnRetireKey">停用</button>
+          </div>
+        </div>
+        <div class="ph" style="padding-top:9px"><span style="font-size:10.5px;color:var(--mut);font-weight:500">历史公钥</span><span class="hint">轮换后保留 30 天</span></div>
+        <div class="tblwrap" style="flex:0 0 auto;max-height:112px">
+          <table class="dt">
+            <colgroup><col style="width:30%"><col style="width:22%"><col style="width:28%"><col style="width:20%"></colgroup>
+            <thead><tr><th>key_id</th><th>站点</th><th>指纹</th><th>状态</th></tr></thead>
+            <tbody id="keyRows"><tr><td colspan="4"><div class="emptylist">正在读取公钥…</div></td></tr></tbody>
+          </table>
+        </div>
+        <div class="note-box warn" style="margin-top:7px;padding:5px 7px;font-size:9.3px">
+          停用公钥后，使用该 key_id 的包将无法导入；请确认外网已完成密钥轮换再停用。
+        </div>
+        <div class="ph" style="padding-top:8px"><span style="font-size:10.5px;color:var(--mut);font-weight:500">校验策略</span><span class="hint">导入前固定执行</span></div>
+        <div class="steps" style="font-size:9.4px">
+          <div class="step done"><span class="sdot">✓</span><span class="st">签名对象为 <b>content_sha256</b>，任意字节修改都会失败</span></div>
+          <div class="step done"><span class="sdot">✓</span><span class="st">未知 <b>key_id</b> 一律拒绝，不尝试其他公钥</span></div>
+          <div class="step done"><span class="sdot">✓</span><span class="st">重复包只写记录，<b>不重复写指标</b></span></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel" style="flex:0 0 274px">
+      <div class="ph">
+        <span>导入记录</span>
+        <span class="hint">成功、重复、失败均记录；保留 180 天</span>
+        <span class="acts">
+          <select class="input" id="fTime" style="width:92px;padding:2px 6px;font-size:10px">
+            <option value="">全部时间</option>
+            <option value="today">今天</option>
+            <option value="7d">最近 7 天</option>
+            <option value="30d">最近 30 天</option>
+          </select>
+          <select class="input" id="fSite" style="width:110px;padding:2px 6px;font-size:10px">
+            <option value="">全部站点</option>
+          </select>
+          <select class="input" id="fResult" style="width:100px;padding:2px 6px;font-size:10px">
+            <option value="">全部结果</option>
+            <option value="success">成功</option>
+            <option value="duplicate">重复跳过</option>
+            <option value="rejected">拒绝</option>
+          </select>
+          <button class="btn mini ghost" type="button" id="btnRefresh">刷新</button>
+        </span>
+      </div>
+      <div class="tblwrap">
+        <table class="dt">
+          <colgroup><col style="width:13%"><col style="width:21%"><col style="width:10%"><col style="width:12%"><col style="width:8%"><col style="width:10%"><col style="width:8%"><col style="width:7%"><col style="width:11%"></colgroup>
+          <thead><tr><th>导入时间</th><th>包标识</th><th>站点</th><th>数据量</th><th>签名</th><th>结果</th><th>操作人</th><th>耗时</th><th>来源 IP</th></tr></thead>
+          <tbody id="recordRows"><tr><td colspan="9"><div class="emptylist">正在读取导入记录…</div></td></tr></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span class="pg" id="pgInfo">—</span>
+        <span class="sp"></span>
+        <button class="btn mini ghost" id="pgPrev" type="button">上一页</button>
+        <button class="btn mini ghost" id="pgNext" type="button">下一页</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="mask" id="keyUploadMask" hidden>
+    <div class="modal">
+      <button class="close" type="button" data-close-key>✕</button>
+      <h3>上传外网公钥</h3>
+      <p class="sub">公钥用于校验外网快照包签名。上传前必须选择所属站点，公钥会与该站点绑定。</p>
+      <div class="field">
+        <label for="keySite">所属站点（必填）</label>
+        <select class="input" id="keySite">
+          <option value="">请选择站点…</option>
+        </select>
+        <div class="tip" id="keySiteTip">站点来自已导入记录与摆渡配置；尚无站点时请选择“手动输入站点标识”。</div>
+      </div>
+      <div class="field" id="keySiteManualWrap" hidden style="margin-top:7px">
+        <label for="keySiteManual">站点标识 site_key（必填）</label>
+        <input class="input mono" id="keySiteManual" maxlength="32" placeholder="例如 dmz-int（字母/数字/- _ .，1-32 位）">
+      </div>
+      <div class="field" style="margin-top:7px">
+        <label for="keyFile">公钥文件（必填）</label>
+        <div class="row" style="gap:7px">
+          <button class="btn mini ghost" type="button" id="btnPickKeyFile">选择 .pub / .pem</button>
+          <span class="faint mono trunc" id="keyFileName" style="font-size:9.4px">尚未选择文件</span>
+        </div>
+        <input type="file" id="keyFile" accept=".pub,.pem,.txt" hidden>
+      </div>
+      <div class="note-box warn" style="margin-top:8px;padding:5px 8px;font-size:9.3px;line-height:1.65">
+        <b>绑定与轮换：</b>公钥上传后与所选站点绑定，<b>绑定后不可随意更换</b>；同一 key_id 更换公钥属于<b>轮换</b>，必须勾选确认并核对旧指纹，否则服务端返回 409 拒绝。轮换后旧公钥不会自动停用，请确认新包验签通过后再手动停用。
+      </div>
+      <div id="keyRotateWrap" hidden style="margin-top:7px;padding:5px 8px;border:1px solid rgba(255,123,123,.32);border-radius:8px;background:rgba(255,123,123,.055)">
+        <div id="keyRotateInfo" style="font-size:9.3px;line-height:1.6"></div>
+        <label class="row" style="gap:5px;margin-top:4px;font-size:9.4px;cursor:pointer;align-items:flex-start">
+          <input type="checkbox" id="keyRotateConfirm" style="margin-top:2px">
+          <span>我确认为该站点上传/轮换公钥，并已知悉旧公钥需在新包验签通过后手动停用</span>
+        </label>
+      </div>
+      <div class="note-box bad" id="keyUploadErr" hidden style="margin-top:7px;padding:5px 8px;font-size:9.4px"></div>
+      <div class="acts">
+        <button class="btn ghost" type="button" data-close-key>取消</button>
+        <button class="btn primary" type="button" id="btnSubmitKey" disabled>上传并绑定站点</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="mask" id="detailMask" hidden>
+    <div class="modal mid">
+      <button class="close" type="button" data-close-detail>✕</button>
+      <h3>导入详情</h3>
+      <p class="sub">仅展示包摘要与会话元数据；不展示包内完整原始内容。</p>
+      <div class="kvlist" id="detailBody" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px;padding:9px 10px;border-radius:8px;background:rgba(0,0,0,.18);border:1px solid rgba(255,255,255,.08)"></div>
+      <div class="note-box bad" id="detailErr" hidden style="margin-top:9px;padding:6px 8px;font-size:9.6px"></div>
+      <div class="acts"><button class="btn primary" type="button" data-close-detail>关闭</button></div>
+    </div>
+  </div>
+
+<script src="/assets/v2-common.js?v=20261221c"></script>
+<script src="/assets/ferry-import.js?v=20261221c"></script>
+</body>
+</html>

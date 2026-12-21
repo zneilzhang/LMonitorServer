@@ -10,6 +10,11 @@ Group=lmonitorserver
 WorkingDirectory=/opt/lmonitorserver
 Environment=LMONITORSERVER_DB=/opt/lmonitorserver/data/lmonitorserver.db
 Environment=LMONITORSERVER_SECRET=/opt/lmonitorserver/data/secret.key
+# 安全默认值（红队 r2）：WinRM 校验证书 + 只走 HTTPS；nginx 反代来源可信
+Environment=LMONITORSERVER_WINRM_TLS=validate
+Environment=LMONITORSERVER_WINRM_HTTPS_ONLY=1
+Environment=LMONITORSERVER_TRUST_PROXY=1
+Environment=LMONITORSERVER_TRUSTED_PROXIES=127.0.0.1/32,::1/128
 ExecStart=/opt/lmonitorserver/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8080 --proxy-headers --forwarded-allow-ips=127.0.0.1
 Restart=always
 RestartSec=2

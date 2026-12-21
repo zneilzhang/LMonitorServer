@@ -23,7 +23,9 @@ import traceback
 from fastapi import APIRouter, Request
 
 from .auth import require_user
-from .db import DB_PATH, connect
+from . import config
+from .db import DB_PATH, connect, get_db
+from .http_util import json_response
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -32,14 +34,19 @@ CLEANUP_INTERVAL_S = 3600        # 保留清理周期
 BACKUP_INTERVAL_S = 86400        # 每日备份周期
 BACKUP_START_DELAY_S = 60        # 备份启动后先等 60s，不立即跑
 CLEANUP_START_DELAY_S = 30       # 清理错开启动瞬间，避免与建库/首个请求争锁
+FERRY_TICK_S = 60                # 外网自动打包检查周期（按分钟对齐）
+OPS_CLEAN_INTERVAL_S = 60        # 会话/一次性令牌清理周期
 
 RAW_RETENTION_S = 604800         # metrics_raw/procs_raw/heartbeats：7 天
 AGG_RETENTION_S = 7776000        # metrics_agg：90 天（按 minute_ts）
 DELETE_BATCH = 5000              # 分批删除，避免长事务锁库
 BACKUP_KEEP = 7                  # 备份只保留最近 7 份
+PROBE_TASK_RETENTION_S = 90 * 86400    # 探针任务保留 90 天（需求 5.8）
+QUARANTINE_RETENTION_S = 7 * 86400     # 失败包隔离区保留 7 天（FR-A42）
 
 BACKUP_DIR = os.environ.get("LMONITORSERVER_BACKUP_DIR", "/opt/lmonitorserver/backup")
 LOG_PATH = os.environ.get("LMONITORSERVER_JOBS_LOG", "/opt/lmonitorserver/logs/jobs.log")
+FERRY_DIR = os.environ.get("LMONITORSERVER_FERRY_DIR", "/opt/lmonitorserver/data/ferry")
 
 # ---- 任务内存状态（模块级 dict + 锁，不落库） ----
 JOB_NAMES = ("agg", "cleanup", "backup")
@@ -168,10 +175,20 @@ def _delete_batch(conn, table, key_columns, ts_column, cutoff):
 
 
 def cleanup_once(now=None):
-    """raw/procs/heartbeats 删 7 天前，agg 删 90 天前；每批 5000 行。"""
+    """raw/procs/heartbeats 删 7 天前，agg 删 90 天前；每批 5000 行。
+
+    v2.0 扩展（FR-A40/A41/A43、FR-B18）：
+    - ext_metrics_raw 按 snapshot_ts 保留 7 天，ext_metrics_agg 按 day_ts 保留 90 天；
+    - ferry_imports 与 login_audit 按配置保留（导入记录最少保留最近 30 天成功记录）；
+    - probe_tasks/probe_task_items 保留 90 天；隔离区文件保留 7 天。
+    """
     current = int(time.time()) if now is None else int(now)
     raw_cutoff = current - RAW_RETENTION_S
     agg_cutoff = current - AGG_RETENTION_S
+    cfg = config.get_all()
+    import_cutoff = current - max(cfg["ferry.import_retain_days"], 30) * 86400
+    audit_cutoff = current - cfg["ops.audit_retain_days"] * 86400
+    task_cutoff = current - PROBE_TASK_RETENTION_S
 
     conn = connect()
     try:
@@ -181,10 +198,64 @@ def cleanup_once(now=None):
             "heartbeats": _delete_batch(conn, "heartbeats", ("server_id", "ts"), "ts", raw_cutoff),
             "metrics_agg": _delete_batch(conn, "metrics_agg", ("server_id", "minute_ts"),
                                          "minute_ts", agg_cutoff),
+            "ext_metrics_raw": _delete_batch(conn, "ext_metrics_raw",
+                                             ("site_key", "ext_id", "snapshot_ts"),
+                                             "snapshot_ts", raw_cutoff),
+            "ext_metrics_agg": _delete_batch(conn, "ext_metrics_agg",
+                                             ("site_key", "ext_id", "day_ts"),
+                                             "day_ts", agg_cutoff),
+            "ferry_imports": _delete_rows(conn, "ferry_imports", "created_at", import_cutoff),
+            "login_audit": _delete_rows(conn, "login_audit", "ts", audit_cutoff),
         }
+        old_tasks = conn.execute(
+            "SELECT id FROM probe_tasks WHERE created_at < ?", (task_cutoff,)
+        ).fetchall()
+        for row in old_tasks:
+            conn.execute("DELETE FROM probe_task_items WHERE task_id = ?", (row["id"],))
+            conn.execute("DELETE FROM probe_tasks WHERE id = ?", (row["id"],))
+        conn.commit()
+        removed["probe_tasks"] = len(old_tasks)
     finally:
         conn.close()
+    removed["quarantine_files"] = _prune_dir(os.path.join(FERRY_DIR, "quarantine"),
+                                             QUARANTINE_RETENTION_S, current)
+    _prune_outbox_files(cfg, current)
     return removed
+
+
+def _delete_rows(conn, table, ts_column, cutoff):
+    """按时间列直接删（这些表行数有限，单条 DELETE 即可，不需要分批）。"""
+    cur = conn.execute("DELETE FROM %s WHERE %s < ?" % (table, ts_column), (cutoff,))
+    conn.commit()
+    return cur.rowcount
+
+
+def _prune_dir(path, max_age_s, now):
+    """删除目录下 mtime 早于 max_age_s 的文件，返回删除个数。"""
+    removed = 0
+    if not os.path.isdir(path):
+        return removed
+    for name in os.listdir(path):
+        full = os.path.join(path, name)
+        try:
+            if os.path.isfile(full) and now - os.path.getmtime(full) > max_age_s:
+                os.remove(full)
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def _prune_outbox_files(cfg, now):
+    """外网 outbox 兜底清理：数量或天数先到即删（正常在打包后已清理）。"""
+    from . import ferry  # 延迟导入，避免模块加载顺序问题
+
+    if config.site_mode() != "external":
+        return
+    try:
+        ferry._prune_outbox(cfg)
+    except Exception:
+        pass
 
 
 # ---- 每日备份 ----
@@ -259,8 +330,86 @@ async def _run_loop(name, func, interval_s, startup_delay_s=0):
         await asyncio.sleep(interval_s)
 
 
+# ---- 外网自动打包（FR-A1/A6/A8） ----
+def _set_setting(key, value):
+    # 复用线程内连接（原先每次新建连接并重发 4 条 PRAGMA），任务循环每分钟调用多次
+    conn = get_db()
+    conn.execute("INSERT INTO settings(key, value) VALUES(?, ?) "
+                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+    conn.commit()
+
+
+def _get_setting(key, default=""):
+    row = get_db().execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row is not None else default
+
+
+def ferry_pack_tick(now=None):
+    """每分钟检查是否到打包时点；失败写 jobs.log 并记录到最后一次错误（页面可见）。"""
+    from . import ferry  # 延迟导入：ferry 依赖 config/db，不与 jobs 形成环
+
+    if config.site_mode() != "external":
+        return None
+    cfg = config.get_all()
+    if not cfg["ferry.pack_enabled"] or cfg["ferry.pack_interval"] == "off":
+        return None
+    if not cfg["ferry.site_key"]:
+        return None
+    current = int(time.time()) if now is None else int(now)
+    lt = time.localtime(current)
+    if cfg["ferry.pack_interval"] == "hour":
+        if lt.tm_min != cfg["ferry.pack_minute"]:
+            return None
+        slot = time.strftime("%Y%m%d%H", lt)
+    else:
+        if lt.tm_hour != cfg["ferry.pack_hour"] or lt.tm_min != cfg["ferry.pack_minute"]:
+            return None
+        slot = time.strftime("%Y%m%d", lt)
+    if _get_setting("ferry.last_pack_slot") == slot:
+        return None
+    _set_setting("ferry.last_pack_slot", slot)  # 先占位，避免同一时点重复打包
+    _set_setting("ferry.last_pack_attempt", str(current))
+    try:
+        result = ferry.build_package()
+        _set_setting("ferry.last_pack_error", "")
+        _set_setting("ferry.last_pack_ok", str(current))
+        return result
+    except Exception as exc:
+        message = "%s: %s" % (type(exc).__name__, exc)
+        _set_setting("ferry.last_pack_error", message[:300])
+        _log("ferry_pack ERROR %s" % message)
+        return None
+
+
+async def _ferry_loop():
+    while True:
+        try:
+            await asyncio.to_thread(ferry_pack_tick)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        await asyncio.sleep(FERRY_TICK_S)
+
+
+async def _ops_loop():
+    """内存态清理：过期 Web SSH pending 会话、RDP 一次性令牌、过期会话行（P2-R04）。"""
+    while True:
+        try:
+            from . import ops_ssh
+            from .auth import cleanup_sessions
+
+            ops_ssh.cleanup_ops_state()
+            cleanup_sessions()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        await asyncio.sleep(OPS_CLEAN_INTERVAL_S)
+
+
 def start_jobs():
-    """在运行中的事件循环里启动三个后台任务，返回任务列表（交给 stop_jobs）。"""
+    """在运行中的事件循环里启动后台任务，返回任务列表（交给 stop_jobs）。"""
     return [
         # 聚合立即跑一次：补上进程启动前那一分钟（UPSERT 幂等，重复跑无副作用）
         asyncio.create_task(_run_loop("agg", agg_once, AGG_INTERVAL_S), name="lmonitorserver-agg"),
@@ -272,6 +421,10 @@ def start_jobs():
             _run_loop("backup", backup_once, BACKUP_INTERVAL_S, BACKUP_START_DELAY_S),
             name="lmonitorserver-backup",
         ),
+        # 外网自动打包：standalone/internal 模式下函数直接返回，不产生副作用
+        asyncio.create_task(_ferry_loop(), name="lmonitorserver-ferry"),
+        # 会话/令牌清理：60 秒一轮，释放过期 pending 槽位
+        asyncio.create_task(_ops_loop(), name="lmonitorserver-ops-clean"),
     ]
 
 
@@ -286,4 +439,5 @@ async def stop_jobs(tasks):
 @router.get("/status")
 def jobs_status(request: Request):
     require_user(request)
-    return status_snapshot()
+    return json_response(status_snapshot())
+

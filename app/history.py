@@ -10,7 +10,16 @@ agg 按 minute_ts/bucket 分组再对预聚合列取均值；点数上限 1200�
 mem 的 raw 值用 mem_used_kb/mem_total_kb*100（mem_total_kb 为 0 的行参与不了均值，
 聚合结果为 NULL 的点直接跳过，避免除零）；agg 直接用 mem_avg。
 区间语义统一为闭区间 [from, to]，与 procs 快照接口的 ts <= 目标一致。
+
+聚合结果缓存（性能优化）：
+- 桶化聚合（17k 原始点 -> 601 个桶）是纯 CPU 的重复计算，同一 (server_id, metric,
+  source, from, to, bucket) 反复查询（页面切指标/重试/多人查看同一区间）都会重算；
+- 缓存键带上该服务器对应表的「数据版本」= MAX(ts)：新样本落库后版本变化，自动换键，
+  因此缓存命中时结果与直接查询完全一致（不会返回旧数据）；
+- LRU 上限 96 条、TTL 60 秒，只保留最近活跃区间，内存有界。
 """
+import collections
+import threading
 import time
 from typing import Optional
 
@@ -18,6 +27,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from .auth import require_user
 from .db import get_db
+from .http_util import json_response
 
 router = APIRouter(prefix="/api/history", tags=["history"])
 
@@ -101,6 +111,55 @@ def _require_server(db, server_id):
         raise HTTPException(status_code=404, detail="服务器不存在或已被删除")
 
 
+# ---- 聚合结果缓存（数据版本感知，LRU + TTL） ----
+CACHE_MAX = 96
+CACHE_TTL_S = 60
+_cache_lock = threading.Lock()
+_cache = collections.OrderedDict()   # key -> (expire_at, points)
+
+# 数据版本来源：与该指标实际读取的表一致，新数据落库即换键
+VERSION_SQL = {
+    ("raw", "cpu"): "SELECT MAX(ts) AS v FROM metrics_raw WHERE server_id = ?",
+    ("raw", "mem"): "SELECT MAX(ts) AS v FROM metrics_raw WHERE server_id = ?",
+    ("raw", "rx"): "SELECT MAX(ts) AS v FROM metrics_raw WHERE server_id = ?",
+    ("raw", "tx"): "SELECT MAX(ts) AS v FROM metrics_raw WHERE server_id = ?",
+    ("raw", "hb"): "SELECT MAX(ts) AS v FROM heartbeats WHERE server_id = ?",
+    ("agg", "cpu"): "SELECT MAX(minute_ts) AS v FROM metrics_agg WHERE server_id = ?",
+    ("agg", "mem"): "SELECT MAX(minute_ts) AS v FROM metrics_agg WHERE server_id = ?",
+    ("agg", "rx"): "SELECT MAX(minute_ts) AS v FROM metrics_agg WHERE server_id = ?",
+    ("agg", "tx"): "SELECT MAX(minute_ts) AS v FROM metrics_agg WHERE server_id = ?",
+}
+
+
+def _data_version(db, server_id, source, metric):
+    sql = VERSION_SQL.get((source, metric))
+    if sql is None:
+        return 0
+    row = db.execute(sql, (server_id,)).fetchone()
+    return int(row["v"] or 0)
+
+
+def _cached_points(db, server_id, metric, source, from_ts, to_ts, bucket):
+    """命中缓存直接返回同一批点；未命中则计算并写入（键含数据版本，语义不变）。"""
+    version = _data_version(db, server_id, source, metric)
+    key = (server_id, metric, source, from_ts, to_ts, bucket, version)
+    now = time.monotonic()
+    with _cache_lock:
+        item = _cache.get(key)
+        if item is not None and item[0] > now:
+            _cache.move_to_end(key)
+            return item[1]
+        if item is not None:
+            _cache.pop(key, None)
+    points = _fetch_points(db, server_id, metric, source, from_ts, to_ts, bucket)
+    with _cache_lock:
+        _cache[key] = (now + CACHE_TTL_S, points)
+        while len(_cache) > CACHE_MAX:
+            _cache.popitem(last=False)
+    return points
+
+
+
 @router.get("/{server_id}")
 def history(
     server_id: int,
@@ -124,12 +183,12 @@ def history(
     if source == "agg" and metric == "hb":
         points = []  # hb 无聚合表：raw 已过保留期，历史无可查数据
     else:
-        points = _fetch_points(db, server_id, metric, source, from_ts, to_ts, bucket)
+        points = _cached_points(db, server_id, metric, source, from_ts, to_ts, bucket)
         while len(points) > MAX_POINTS:
             bucket *= 2
-            points = _fetch_points(db, server_id, metric, source, from_ts, to_ts, bucket)
+            points = _cached_points(db, server_id, metric, source, from_ts, to_ts, bucket)
 
-    return {
+    return json_response({
         "server_id": server_id,
         "metric": metric,
         "unit": UNITS[metric],
@@ -138,7 +197,8 @@ def history(
         "to": to_ts,
         "bucket": bucket,
         "points": points,
-    }
+    })
+
 
 
 @router.get("/{server_id}/procs")
@@ -165,11 +225,12 @@ def history_procs(
         "WHERE server_id = ? AND ts = ? ORDER BY cpu DESC LIMIT ?",
         (server_id, latest, PROC_LIMIT),
     ).fetchall()
-    return {
+    return json_response({
         "ts": latest,
         "procs": [
             {"pid": r["pid"], "name": r["name"], "cmd": r["cmd"], "user": r["user"],
              "cpu": r["cpu"], "mem": r["mem"], "state": r["state"]}
             for r in rows
         ],
-    }
+    })
+

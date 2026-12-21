@@ -5,6 +5,7 @@
 时间一律以服务端 int(time.time()) 为准，忽略探针 ts，避免客户端时钟漂移污染曲线。
 /install/*：公开白名单下载，仅六个固定文件名，其余一律 404（无目录遍历）。
 """
+import asyncio
 import collections
 import hashlib
 import hmac
@@ -29,27 +30,36 @@ MAX_CONN_ITEMS = 200          # connections 上报条目上限（聚合后）
 MAX_CONN_PEERS = 120          # 单机快照保留的对端 IP 上限
 PROBE_DIR = os.environ.get("LMONITORSERVER_PROBES", "/opt/lmonitorserver/probes")
 
-# 应用层按来源 IP 限流：无 nginx 的直连部署模式下替代 nginx limit_req
-# （有 nginx 时两层都过一遍，阈值一致，正常探针每秒 1 次远低于上限）
-RATE_BURST = 60               # 单 IP 每秒最多接受的请求数
+# 应用层限流（红队 r2 / N-09）：主桶按探针密钥（一台探针=一个站点桶），
+# 反代部署下不再因全部请求来自 127.0.0.1 而全站共享 60req/s；
+# 另保留一个高阈值来源 IP 桶，仅用于压制未认证请求风暴。
+RATE_BURST_SITE = 60          # 单个探针密钥每秒最多 60 次（正常 5s/次）
+RATE_BURST_IP = 600           # 单来源 IP 每秒 600 次兜底（300 台×5s 仅 60r/s）
 _rate_lock = threading.Lock()
-_rate_hits = {}               # ip -> deque[monotonic 时间]
+_rate_hits = {}               # bucket -> deque[monotonic 时间]
 
 
-def _rate_allow(ip):
+def _rate_allow(bucket, limit):
+    """滑动窗口限流；bucket 形如 `probe:<sha256>` 或 `ip:<addr>`。"""
     now = time.monotonic()
     with _rate_lock:
-        hits = _rate_hits.get(ip)
+        hits = _rate_hits.get(bucket)
         if hits is None:
             hits = collections.deque()
-            _rate_hits[ip] = hits
+            _rate_hits[bucket] = hits
         while hits and now - hits[0] > 1.0:
             hits.popleft()
-        if len(hits) >= RATE_BURST:
+        if len(hits) >= limit:
             return False
         hits.append(now)
-        if len(_rate_hits) > 4096:  # 来源 IP 过多时整体清空，防止内存膨胀
-            _rate_hits.clear()
+        # 桶数量过多时清理最久未活跃的桶，防止内存膨胀
+        if len(_rate_hits) > 8192:
+            stale = [key for key, item in _rate_hits.items()
+                     if not item or now - item[-1] > 60.0]
+            for key in stale:
+                _rate_hits.pop(key, None)
+            if len(_rate_hits) > 8192:
+                _rate_hits.clear()
         return True
 
 # 下载白名单：URL 文件名 -> 服务器实际路径（architecture.md 4.6）
@@ -129,6 +139,9 @@ def _meta_row(server_id, now, payload):
         value = cpu.get(name)
         return value if isinstance(value, str) and value else None
 
+    probe_version = payload.get("probe_version")
+    probe_version = probe_version.strip()[:32] if isinstance(probe_version, str) else None
+
     return (
         server_id,
         _text(payload.get("hostname"), "hostname"),
@@ -138,6 +151,7 @@ def _meta_row(server_id, now, payload):
         cpu_text("model"),
         cpu_text("vendor"),
         cpu_text("arch"),
+        probe_version or None,
         now,
     )
 
@@ -226,12 +240,94 @@ def _conn_rows(server_id, now, payload):
     return rows
 
 
+# 快照写入去重：连接快照/主机元信息变化很慢，值没变就不重复写
+# （每次上报都会带 20 台对端连接，逐条重写会让单次事务多出 20 行写入与对应 WAL 页）
+_snapshot_cache = {}
+_snapshot_lock = threading.Lock()
+
+
+def _apply_rows(db, payload):
+    """把一个上报写进当前事务（不提交）。"""
+    server_id, metrics, meta, procs, conns, now, meta_key, conns_key = payload
+    db.execute(
+        "INSERT INTO metrics_raw (server_id, ts, uptime_s, cpu_pct, cpu_cores, "
+        "load1, load5, load15, mem_total_kb, mem_used_kb, net_rx_kbps, net_tx_kbps) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        metrics,
+    )
+    db.executemany(
+        "INSERT INTO procs_raw (server_id, ts, pid, name, cmd, user, cpu, mem, state) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        procs,
+    )
+    db.execute(
+        "INSERT INTO heartbeats (server_id, ts, ok) VALUES (?, ?, 1)", (server_id, now)
+    )
+    with _snapshot_lock:
+        cached = _snapshot_cache.get(server_id, (None, None))
+        meta_changed = cached[0] != meta_key
+        conns_changed = conns is not None and cached[1] != conns_key
+    if meta_changed:
+        db.execute(
+            "INSERT INTO server_meta (server_id, hostname, os, kernel, ips, "
+            "cpu_model, cpu_vendor, cpu_arch, probe_version, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(server_id) DO UPDATE SET "
+            "hostname = COALESCE(excluded.hostname, server_meta.hostname), "
+            "os = COALESCE(excluded.os, server_meta.os), "
+            "kernel = COALESCE(excluded.kernel, server_meta.kernel), "
+            "ips = COALESCE(excluded.ips, server_meta.ips), "
+            "cpu_model = COALESCE(excluded.cpu_model, server_meta.cpu_model), "
+            "cpu_vendor = COALESCE(excluded.cpu_vendor, server_meta.cpu_vendor), "
+            "cpu_arch = COALESCE(excluded.cpu_arch, server_meta.cpu_arch), "
+            "probe_version = COALESCE(excluded.probe_version, server_meta.probe_version), "
+            "updated_at = excluded.updated_at",
+            meta,
+        )
+    if conns_changed:
+        # 连接快照按最新一轮整体替换（单机仅保留当前快照，避免历史无限增长）
+        db.execute("DELETE FROM conns WHERE server_id = ?", (server_id,))
+        db.executemany(
+            "INSERT INTO conns (server_id, ts, peer_ip, direction, connections, ports) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            conns,
+        )
+    db.execute("UPDATE servers SET last_seen = ? WHERE id = ?", (now, server_id))
+    return meta_changed, conns_changed
+
+
+def _write_rows(payload):
+    """单事务写入（在线程池执行，避免阻塞事件循环）。
+
+    任何一步失败整体回滚，绝不留半份数据；同秒并发重复由主键冲突转成 429。
+    连接快照与主机元信息值未变化时跳过重写（缓存只在提交成功后更新）。
+    """
+    db = get_db()
+    try:
+        meta_changed, conns_changed = _apply_rows(db, payload)
+        db.commit()
+    except sqlite3.IntegrityError:
+        db.rollback()
+        # 同秒并发重复（429 检查存在窗口）导致主键冲突，按限流语义返回
+        raise HTTPException(status_code=429, detail="上报过于频繁，请稍后再试") from None
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="写入失败，请稍后重试") from None
+    server_id, _, _, _, _, _, meta_key, conns_key = payload
+    with _snapshot_lock:
+        old = _snapshot_cache.get(server_id, (None, None))
+        _snapshot_cache[server_id] = (meta_key if meta_changed else old[0],
+                                      conns_key if conns_changed else old[1])
+
+
 @router.post("/api/ingest")
 async def ingest(request: Request):
     # 0) 来源 IP 限流（无 nginx 直连模式下的兜底；有 nginx 时同样生效）
-    client_ip = (request.headers.get("x-real-ip")
-                 or (request.client.host if request.client else "") or "-")
-    if not _rate_allow(client_ip):
+    #    P3-R07：只有可信反代才采信 X-Real-IP，否则用 TCP 地址，限流不可被伪造头绕过
+    from .audit import client_ip as _client_ip
+
+    client_ip = _client_ip(request)
+    if not _rate_allow("ip:" + client_ip, RATE_BURST_IP):
         raise HTTPException(status_code=429, detail="上报过于频繁，请稍后再试")
 
     # 1) 密钥鉴权：缺失或错误一律 401，不区分两种情况
@@ -240,10 +336,16 @@ async def ingest(request: Request):
         raise HTTPException(status_code=401, detail="探针密钥缺失或错误")
 
     key_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    # 按探针密钥分桶：同一反代出口下不同探针互不占额（N-09）
+    if not _rate_allow("probe:" + key_hash, RATE_BURST_SITE):
+        raise HTTPException(status_code=429, detail="上报过于频繁，请稍后再试")
     db = get_db()
+    # 性能优化：按 key_hash 走 idx_servers_key_hash 精确取候选行（原先每次上报全表扫描
+    # 全部有密钥的服务器并逐行比较）。仍然用 hmac.compare_digest 做常量时间比较，
+    # 命中顺序（id 升序的第一条）与原实现一致。
     candidates = db.execute(
-        "SELECT id, key_hash, last_seen FROM servers "
-        "WHERE key_hash IS NOT NULL AND key_hash != ''"
+        "SELECT id, key_hash, last_seen FROM servers WHERE key_hash = ? ORDER BY id",
+        (key_hash,),
     ).fetchall()
     server = None
     for row in candidates:
@@ -280,54 +382,11 @@ async def ingest(request: Request):
     if last_seen is not None and now - last_seen < MIN_INTERVAL_S:
         raise HTTPException(status_code=429, detail="上报过于频繁，请稍后再试")
 
-    # 5) 单事务写入：任何一步失败整体回滚，绝不留半份数据
-    try:
-        db.execute(
-            "INSERT INTO metrics_raw (server_id, ts, uptime_s, cpu_pct, cpu_cores, "
-            "load1, load5, load15, mem_total_kb, mem_used_kb, net_rx_kbps, net_tx_kbps) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            metrics,
-        )
-        db.executemany(
-            "INSERT INTO procs_raw (server_id, ts, pid, name, cmd, user, cpu, mem, state) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            procs,
-        )
-        db.execute(
-            "INSERT INTO heartbeats (server_id, ts, ok) VALUES (?, ?, 1)", (server["id"], now)
-        )
-        db.execute(
-            "INSERT INTO server_meta (server_id, hostname, os, kernel, ips, "
-            "cpu_model, cpu_vendor, cpu_arch, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(server_id) DO UPDATE SET "
-            "hostname = COALESCE(excluded.hostname, server_meta.hostname), "
-            "os = COALESCE(excluded.os, server_meta.os), "
-            "kernel = COALESCE(excluded.kernel, server_meta.kernel), "
-            "ips = COALESCE(excluded.ips, server_meta.ips), "
-            "cpu_model = COALESCE(excluded.cpu_model, server_meta.cpu_model), "
-            "cpu_vendor = COALESCE(excluded.cpu_vendor, server_meta.cpu_vendor), "
-            "cpu_arch = COALESCE(excluded.cpu_arch, server_meta.cpu_arch), "
-            "updated_at = excluded.updated_at",
-            meta,
-        )
-        if conns is not None:
-            # 连接快照按最新一轮整体替换（单机仅保留当前快照，避免历史无限增长）
-            db.execute("DELETE FROM conns WHERE server_id = ?", (server["id"],))
-            db.executemany(
-                "INSERT INTO conns (server_id, ts, peer_ip, direction, connections, ports) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                conns,
-            )
-        db.execute("UPDATE servers SET last_seen = ? WHERE id = ?", (now, server["id"]))
-        db.commit()
-    except sqlite3.IntegrityError:
-        db.rollback()
-        # 同秒并发重复（429 检查存在窗口）导致主键冲突，按限流语义返回
-        raise HTTPException(status_code=429, detail="上报过于频繁，请稍后再试") from None
-    except Exception:
-        db.rollback()
-        raise HTTPException(status_code=500, detail="写入失败，请稍后重试") from None
+    # 5) 单事务写入（线程池执行，事件循环继续服务其它请求）；失败整体回滚
+    await asyncio.to_thread(_write_rows, (
+        server["id"], metrics, meta, procs, conns, now,
+        meta, tuple(conns) if conns is not None else None,
+    ))
 
     return {"ok": True, "server_id": server["id"], "ts": now}
 

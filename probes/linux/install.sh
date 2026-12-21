@@ -35,10 +35,12 @@ TMP_PY=""
 usage() {
   cat <<'EOF'
 用法: sudo bash install.sh --server <URL> --key <PROBE_KEY>
+      sudo bash install.sh --server <URL> --key-file <KEY_FILE>   # 密钥不出现在命令行
 
 参数:
   --server    LMonitorServer 服务端地址，如 https://192.0.2.10（必填）
-  --key       探针密钥，服务器新增/轮换时仅展示一次（必填）
+  --key       探针密钥，服务器新增/轮换时仅展示一次（必填，二选一）
+  --key-file  含探针密钥的文件（权限 0600，供远程下发使用，二选一）
   -h, --help  显示本帮助
 EOF
 }
@@ -59,6 +61,13 @@ while [ $# -gt 0 ]; do
       KEY="$2"
       shift 2
       ;;
+    --key-file)
+      # v2.0：从 0600 文件读取密钥，避免密钥出现在命令行（远程下发必须走这种方式）
+      [ $# -ge 2 ] || die "--key-file 需要一个值"
+      [ -r "$2" ] || die "无法读取 --key-file 指定的文件: $2"
+      KEY="$(tr -d '\r\n' < "$2")"
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -70,7 +79,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$SERVER" ] || { usage >&2; die "缺少 --server 参数"; }
-[ -n "$KEY" ] || die "缺少 --key 参数"
+[ -n "$KEY" ] || die "缺少 --key 或 --key-file 参数"
 case "$SERVER" in
   http://*|https://*) : ;;
   *) die "--server 必须以 http:// 或 https:// 开头" ;;

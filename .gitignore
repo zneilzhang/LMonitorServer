@@ -10,6 +10,8 @@ lmonitorserver/
 dist/
 .screenshots/
 .tmp/
+# 离线依赖解包目录（由 wheels/<arch> 解包生成，不入库）
+/vendor/
 
 # Python 缓存
 __pycache__/
@@ -17,3 +19,6 @@ __pycache__/
 
 # 系统与编辑器文件
 .DS_Store
+
+# Trae 工作规划（自动生成，不入库）
+.trae/

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LMonitorServer - 帮助</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%230b1526'/%3E%3Cpath%20d='M6%2022l6-8%204%204%203-5%207%209'%20fill='none'%20stroke='%2338dbe8'%20stroke-width='2.6'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/assets/app.css?v=20261212c">
 <style>
   /* == LMonitorServer 帮助页（v1.1）。暗色 #070b12 + 蓝青强调，沿用看板/服务器管理的卡片与徽标规范。
@@ -292,9 +293,29 @@
         </div>
       </section>
 
-      <!-- 5 常见问题 -->
+      <!-- 5 运维与摆渡（v2.0 新增） -->
       <section class="blk" id="s5">
-        <h2><span class="n">5</span>常见问题</h2>
+        <h2><span class="n">5</span>运维与摆渡<span class="tag">v2.0 新增</span></h2>
+        <p class="lead">v2.0 新增 SSH/WinRM 运维凭据管理、Web SSH 终端、远程桌面、跨物理隔离数据摆渡等功能，全部独立入口、独立 UI。</p>
+        <div class="kv">
+          <div class="it"><b>运维凭据（SSH / WinRM）</b><br>每台服务器独立保存一份运维凭据（用户名 + 密码 或 SSH 私钥），密码与私钥在后端密文加密保存，接口永不回显；支持测试连接、清除凭据。<br>
+            入口 ① <a class="lnk" href="/servers" target="_blank" rel="noopener">服务器管理</a> 表格每行「凭据」按钮；
+            入口 ② 状态总览 / 实时看板选中服务器后右侧详情侧栏「快捷登录 · 配置凭据」按钮。</div>
+          <div class="it"><b>Web SSH 终端</b><br>保存凭据后，在状态总览 / 实时看板选中 Linux/macOS 服务器，右侧详情侧栏「快捷登录 · Web SSH」一键打开浏览器终端，会话与命令写入操作审计。</div>
+          <div class="it"><b>远程桌面（Windows）</b><br>选中 Windows 服务器并保存凭据后，详情侧栏「远程桌面」生成一次性 <span class="mono">.rdp</span> 文件由本机 mstsc 打开。</div>
+          <div class="it"><b>操作审计</b><br>Web SSH、远程桌面、凭据变更、密钥轮换、摆渡导入/打包等所有运维动作均写入审计日志，可按协议、操作人、时间范围筛选。<br>
+            <a class="btn" href="/ops/audit" target="_blank" rel="noopener">打开操作审计</a></div>
+          <div class="it"><b>探针远程安装（SSH/WinRM）</b><br>Linux 目标机支持走 SSH 一键重跑安装命令；Windows 目标机支持走 WinRM 远程安装 PowerShell 引导，不依赖手工上传脚本。<br>
+            <a class="btn" href="/ops/probe" target="_blank" rel="noopener">打开探针远程安装</a></div>
+          <div class="it"><b>数据摆渡（跨物理隔离）</b><br>外网侧（<span class="mono">site_mode=external</span>）将服务器清单与指标数据打包成 Ed25519 签名的单包 <span class="mono">.lmsnap</span>；内网侧接收后验签、合并到本地数据库。两个入口严格对称：<br>
+            · <b>当前是内网侧</b>（默认）：<a class="lnk" href="/ferry/import" target="_blank" rel="noopener">摆渡导入</a> — 导入外网导出的签名单包<br>
+            · <b>外网侧</b>（部署时设 <span class="mono">site_mode=external</span>）：<a class="lnk" href="/ferry/pack" target="_blank" rel="noopener">摆渡打包</a> — 生成内网可导入的签名单包</div>
+        </div>
+      </section>
+
+      <!-- 6 常见问题 -->
+      <section class="blk" id="s6">
+        <h2><span class="n">6</span>常见问题</h2>
 
         <details class="faq">
           <summary>探针返回 401 / 密钥错误或被轮换</summary>
@@ -345,9 +366,9 @@ journalctl -u lmonitorserver-probe -n 50 --no-pager</pre></div>
         </details>
       </section>
 
-      <!-- 6 未来扩展 -->
-      <section class="blk" id="s6">
-        <h2><span class="n">6</span>未来扩展</h2>
+      <!-- 7 未来扩展 -->
+      <section class="blk" id="s7">
+        <h2><span class="n">7</span>未来扩展</h2>
         <p class="lead">新增操作系统类型时，只需两步：在服务端登记新的类型标识与下载白名单，
           再提供对应的探针脚本与安装脚本；本页的类型清单由前端数据数组渲染，
           新增条目后会随页面一起展示，无需改动后端接口。</p>

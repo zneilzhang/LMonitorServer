@@ -11,8 +11,9 @@ import time
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from .auth import require_user
+from .auth import require_admin, require_user
 from .db import SERVER_ROLES, SERVER_TYPES, get_db, join_roles, parse_roles
+from .http_util import json_response
 
 router = APIRouter(prefix="/api/servers", tags=["servers"])
 
@@ -65,11 +66,18 @@ class ServerUpdate(BaseModel):
 
 
 def _clean_name(value):
+    """服务器名称校验（P3-R10）：拒绝控制字符/引号/反斜杠，避免 .rdp 响应头被破坏。"""
     name = (value or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="服务器名称不能为空")
     if len(name) > 50:
         raise HTTPException(status_code=400, detail="服务器名称不能超过 50 个字符")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in name):
+        raise HTTPException(status_code=400,
+                            detail="服务器名称不能包含换行、制表符等控制字符")
+    if any(ch in name for ch in ('"', "'", "\\")):
+        raise HTTPException(status_code=400,
+                            detail="服务器名称不能包含引号或反斜杠")
     return name
 
 
@@ -166,7 +174,16 @@ def _status(row, now):
 
 
 def _item(row, now):
-    """对外结构：白名单字段，绝不包含 key_hash。"""
+    """对外结构：白名单字段，绝不包含 key_hash / credential_secret_ciphertext。"""
+    probe_version = None
+    try:
+        probe_version = row["probe_version"]
+    except (IndexError, KeyError):
+        probe_version = None
+    # server_credentials LEFT JOIN 可能给 None（服务器未配置凭据）
+    credential_configured = bool(row["credential_id"])
+    credential_auth_type = row["credential_auth_type"] if credential_configured else None
+    credential_username = row["credential_username"] if credential_configured else None
     return {
         "id": row["id"],
         "name": row["name"],
@@ -179,13 +196,24 @@ def _item(row, now):
         "key_prefix": row["key_prefix"],
         "roles": parse_roles(row["roles"]),
         "status": _status(row, now),
+        "probe_version": probe_version,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+        # 凭据摘要（前端 servers.html 凭据列使用；绝不回显密码/私钥）
+        "credential_configured": credential_configured,
+        "credential_auth_type": credential_auth_type,
+        "credential_username": credential_username,
     }
 
 
 def _fetch(server_id):
-    row = get_db().execute("SELECT * FROM servers WHERE id = ?", (server_id,)).fetchone()
+    row = get_db().execute(
+        "SELECT s.*, sm.probe_version AS probe_version, "
+        "sc.server_id AS credential_id, sc.auth_type AS credential_auth_type, sc.username AS credential_username "
+        "FROM servers s LEFT JOIN server_meta sm ON sm.server_id = s.id "
+        "LEFT JOIN server_credentials sc ON sc.server_id = s.id "
+        "WHERE s.id = ?",
+        (server_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="服务器不存在或已被删除")
     return row
@@ -228,21 +256,28 @@ def list_servers(
     db = get_db()
     total = db.execute("SELECT COUNT(*) AS c FROM servers s %s" % clause, params).fetchone()["c"]
     rows = db.execute(
-        "SELECT s.* FROM servers s %s ORDER BY s.id DESC LIMIT ? OFFSET ?" % clause,
+        "SELECT s.*, sm.probe_version AS probe_version, "
+        "sc.server_id AS credential_id, sc.auth_type AS credential_auth_type, sc.username AS credential_username "
+        "FROM servers s "
+        "LEFT JOIN server_meta sm ON sm.server_id = s.id "
+        "LEFT JOIN server_credentials sc ON sc.server_id = s.id "
+        "%s "
+        "ORDER BY s.id DESC LIMIT ? OFFSET ?" % clause,
         params + [page_size, (page - 1) * page_size],
     ).fetchall()
 
-    return {
+    return json_response({
         "items": [_item(row, now) for row in rows],
         "total": total,
         "page": page,
         "page_size": page_size,
-    }
+    })
+
 
 
 @router.post("")
 def create_server(body: ServerCreate, request: Request):
-    require_user(request)
+    require_admin(request)
     name = _clean_name(body.name)
     ip = _clean_ip(body.ip)
     server_type = _clean_type(body.type)
@@ -268,16 +303,17 @@ def create_server(body: ServerCreate, request: Request):
     db.commit()
     row = _fetch(cur.lastrowid)
 
-    return {
+    return json_response({
         "server": _item(row, now),
         "key": plain,
         "install_cmd": _install_cmd(server_type, plain),
-    }
+    })
+
 
 
 @router.put("/{server_id}")
 def update_server(server_id: int, body: ServerUpdate, request: Request):
-    require_user(request)
+    require_admin(request)
     row = _fetch(server_id)
     db = get_db()
 
@@ -300,12 +336,13 @@ def update_server(server_id: int, body: ServerUpdate, request: Request):
         (name, ip, server_type, description, probe_port, roles, now, server_id),
     )
     db.commit()
-    return {"server": _item(_fetch(server_id), now)}
+    return json_response({"server": _item(_fetch(server_id), now)})
+
 
 
 @router.delete("/{server_id}")
 def delete_server(server_id: int, request: Request):
-    require_user(request)
+    require_admin(request)
     _fetch(server_id)
     db = get_db()
     try:
@@ -321,7 +358,7 @@ def delete_server(server_id: int, request: Request):
 
 @router.post("/{server_id}/rotate-key")
 def rotate_key(server_id: int, request: Request):
-    require_user(request)
+    require_admin(request)
     row = _fetch(server_id)
     if row["type"] in NOT_INSTRUMENTED_TYPES:
         raise HTTPException(
@@ -336,4 +373,5 @@ def rotate_key(server_id: int, request: Request):
         (key_hash, key_prefix, now, server_id),
     )
     db.commit()
-    return {"key": plain, "install_cmd": _install_cmd(row["type"], plain)}
+    return json_response({"key": plain, "install_cmd": _install_cmd(row["type"], plain)})
+

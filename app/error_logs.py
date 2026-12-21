@@ -4,8 +4,9 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from .auth import require_user
+from .auth import require_admin, require_user
 from .db import get_db
+from .http_util import json_response
 
 router = APIRouter(prefix="/api/error-logs", tags=["error-logs"])
 
@@ -40,12 +41,13 @@ def list_logs(request: Request):
         "SELECT * FROM error_logs ORDER BY created_at DESC, id DESC LIMIT 200"
     ).fetchall()
     total = db.execute("SELECT COUNT(*) AS n FROM error_logs").fetchone()["n"]
-    return {"items": [_item(r) for r in rows], "total": total}
+    return json_response({"items": [_item(r) for r in rows], "total": total})
+
 
 
 @router.post("")
 def create_log(body: ErrorLogBody, request: Request):
-    user = require_user(request)
+    user = require_admin(request)
     os_type = (body.os_type or "").strip()
     stage = (body.stage or "").strip()
     message = (body.message or "").strip()
@@ -73,7 +75,7 @@ def create_log(body: ErrorLogBody, request: Request):
 
 @router.delete("/{log_id}")
 def delete_log(log_id: int, request: Request):
-    require_user(request)
+    require_admin(request)
     db = get_db()
     cur = db.execute("DELETE FROM error_logs WHERE id = ?", (log_id,))
     if cur.rowcount == 0:

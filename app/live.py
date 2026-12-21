@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from .auth import require_user
 from .db import get_db, parse_roles
+from .http_util import json_response
 
 router = APIRouter(prefix="/api/live", tags=["live"])
 
@@ -76,17 +77,14 @@ def _card(row, now):
         "cpu_arch": row["cpu_arch"],
         "cpu_model": row["cpu_model"],
         "cpu_vendor": row["cpu_vendor"],
+        "probe_version": row["probe_version"],
         "metrics": _metrics(row, "m_"),
     }
 
 
 def _fetch_live(server_id):
     row = get_db().execute(
-        "SELECT s.id, s.name, s.ip, s.type, s.key_hash, s.last_seen, s.roles, "
-        "sm.hostname, sm.os, sm.kernel, "
-        "sm.cpu_model, sm.cpu_vendor, sm.cpu_arch, "
-        + ", ".join("m.%s AS m_%s" % (c, c) for c in METRIC_COLUMNS) + " " + LIVE_JOIN +
-        "WHERE s.id = ?",
+        "SELECT " + LIVE_COLUMNS + " " + LIVE_JOIN + "WHERE s.id = ?",
         (server_id,),
     ).fetchone()
     if row is None:
@@ -94,18 +92,28 @@ def _fetch_live(server_id):
     return row
 
 
+LIVE_COLUMNS = (
+    "s.id, s.name, s.ip, s.type, s.key_hash, s.last_seen, s.roles, "
+    "sm.hostname, sm.os, sm.kernel, "
+    "sm.cpu_model, sm.cpu_vendor, sm.cpu_arch, sm.probe_version, "
+    + ", ".join("m.%s AS m_%s" % (c, c) for c in METRIC_COLUMNS)
+)
+
+
+def live_payload():
+    """全量快照payload（/api/live 与首屏内联 window.__BOOT__ 共用同一实现）。"""
+    now = int(time.time())
+    rows = get_db().execute(
+        "SELECT " + LIVE_COLUMNS + " " + LIVE_JOIN + "ORDER BY s.id"
+    ).fetchall()
+    return {"ts": now, "servers": [_card(row, now) for row in rows]}
+
+
 @router.get("")
 def live(request: Request):
     require_user(request)
-    now = int(time.time())
-    rows = get_db().execute(
-        "SELECT s.id, s.name, s.ip, s.type, s.key_hash, s.last_seen, s.roles, "
-        "sm.hostname, sm.os, sm.kernel, "
-        "sm.cpu_model, sm.cpu_vendor, sm.cpu_arch, "
-        + ", ".join("m.%s AS m_%s" % (c, c) for c in METRIC_COLUMNS) + " " + LIVE_JOIN +
-        "ORDER BY s.id"
-    ).fetchall()
-    return {"ts": now, "servers": [_card(row, now) for row in rows]}
+    return json_response(live_payload())
+
 
 
 @router.get("/{server_id}")
@@ -131,7 +139,8 @@ def live_detail(server_id: int, request: Request):
             ).fetchall()
         ]
 
-    return {"server": card, "metrics": card.pop("metrics"), "procs": procs}
+    return json_response({"server": card, "metrics": card.pop("metrics"), "procs": procs})
+
 
 
 @router.get("/{server_id}/pulse")
@@ -146,4 +155,5 @@ def pulse(server_id: int, request: Request):
     now = int(time.time())
     last_seen = row["last_seen"]
     online = last_seen is not None and now - last_seen <= ONLINE_WINDOW_S
-    return {"ts": now, "last_seen": last_seen, "online": online}
+    return json_response({"ts": now, "last_seen": last_seen, "online": online})
+
