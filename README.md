@@ -13,7 +13,7 @@ GitHub Release：<https://github.com/zneilzhang/LMonitorServer/releases/tag/v2.1
 
 | 产物 | 路径（仓库根 `dist/`） | 大小 | sha256 |
 |---|---|---|---|
-| 裸机离线包 | `lmonitorserver-2.1.0-offline.tar.gz` + `.sha256` | 77 MB | `6a9d703d399d7424ecf12a28a3a2269dcbc04b5c1df0364e50fdd9315eabf43a` |
+| 裸机离线包 | `lmonitorserver-2.1.0-offline.tar.gz` + `.sha256` | 77 MB | `a79fe8e654ec9561fb2a713438242fcd5e43304305f2ea67e989e339a62428d7` |
 | Docker 交付包 | `lmonitorserver-2.1.0-docker-offline.tar.gz` + `.sha256` | 77 MB | `5bbea0ec447739d1550f8c8b8ef70e92ab257800de50252b1563aa90a8bf7cc0` |
 | Docker 离线镜像 | `dist/docker/images/lmonitorserver-2.1.0-linux-amd64.tar.gz` / `linux-arm64.tar.gz` | 各 ~83 MB | 由 `bash docker/build-offline.sh` 在 Linux + Docker 构建机生成（本机无 Docker 时 images/ 为空） |
 
